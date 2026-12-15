@@ -2,16 +2,27 @@
 
 An offline-first app for logging daily progress on construction sites. Supervisors record notes, photos and GPS location on their phones, even with no signal; entries sync to the server when the phone reconnects, and managers see every site's progress.
 
-**Status:** Milestone 1 of 4 complete (the API).
+**Status:** Milestone 2 of 4 complete (API + working phone app; offline sync is next).
 
 | Milestone | Scope | Status |
 |---|---|---|
 | 1. API | Token auth for phones, projects and roles, offline-safe entries, change feed, photo upload | Done |
-| 2. The app | React Native (Expo): login, projects, entry form with camera and location | Next |
-| 3. Offline sync | Local database on the phone, upload queue, retries, conflict handling | Planned |
+| 2. The app | React Native (Expo): login, projects, entry form with camera and location | Done |
+| 3. Offline sync | Local database on the phone, upload queue, retries, conflict handling | Next |
 | 4. Ship it | Deploy, cloud photo storage, PDF progress report, Android build, demo video | Planned |
 
+## Features
+
+- Sign up and log in; the session survives app restarts and refreshes itself
+- Projects with managers and supervisors
+- A timeline of each site's entries, grouped by day
+- New entries with a note, photos from the camera or library, and the phone's GPS position
+- Photos are shrunk to 1600 px JPEGs on the phone before upload (a 12 MP photo goes from several MB to a few hundred KB)
+- A failed save keeps everything on screen; tapping Save again finishes it without creating a duplicate
+
 ## Tech stack
+
+- **App:** React Native with Expo (SDK 58), Expo Router, TanStack Query, expo-secure-store, expo-image-picker, expo-location
 
 - **API:** Node.js, Express 5, TypeScript, Zod validation
 - **Database:** PostgreSQL with Prisma ORM 7
@@ -37,6 +48,25 @@ Checks:
 ```bash
 npm test && npm run typecheck
 ```
+
+### The app on your phone
+
+1. Install **Expo Go** from the App Store or Google Play.
+2. Find your Mac's Wi-Fi address: System Settings → Wi-Fi → Details → IP address (e.g. `192.168.1.20`). Phone and Mac must be on the same Wi-Fi.
+3. In `app/`, copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL=http://192.168.1.20:4010` (your address).
+4. Start the API (above), then:
+
+```bash
+cd app
+npm install
+npx expo start
+```
+
+5. Scan the QR code: with the Camera app on iPhone, or from inside Expo Go on Android.
+
+### The app in a browser (for development)
+
+Set `CORS_ORIGINS="http://localhost:8081"` in `server/.env`, keep `EXPO_PUBLIC_API_URL=http://localhost:4010` in `app/.env`, then `npx expo start --web`. Camera and GPS behave differently in a browser, so test those on a phone.
 
 ## API
 
@@ -81,9 +111,21 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 
 **Photo storage behind an interface.** Photos are on local disk for development. Routes only use a small storage interface, so production can use a cloud bucket (Milestone 4) without changing routes. Bytes are written before the database row, so a row never points at a missing file.
 
+**The app saves a refresh token, not a password.** On phones it's stored in the iOS Keychain / Android Keystore via expo-secure-store; the access token lives only in memory. When an access token is about to expire, the app refreshes it first. Simultaneous requests share one refresh, because each refresh token works only once and a second parallel refresh would fail.
+
+**A failed save can be retried safely.** The new-entry screen creates the entry's id and each photo's id once, when the form opens or the photo is picked. If saving fails halfway (say the entry saved but photo 2 didn't), tapping Save re-sends the same ids: the server updates the entry instead of duplicating it and skips photos it already has. Milestone 3 replaces the manual retry with an automatic background queue.
+
+**Photos are re-encoded as JPEG on the phone.** Besides shrinking them, this turns iPhone HEIC photos into JPEG, which the API accepts.
+
 ## Project structure
 
 ```
+app/
+  src/app/                 screens (Expo Router: one file per screen)
+  src/auth.tsx             sign-in state, session restore on launch
+  src/lib/api.ts           requests, token refresh
+  src/lib/media.ts         camera/library, resizing, GPS
+  src/lib/upload.ts        raw photo upload (upload.web.ts: browser version)
 server/
   prisma/schema.prisma     data model
   src/app.ts               Express app (routes, security headers, rate limits)

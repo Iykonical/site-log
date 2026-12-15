@@ -1,3 +1,4 @@
+import cors from "cors";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
@@ -15,7 +16,6 @@ type AppOptions = {
 };
 
 // Builds the Express app without starting a server, so tests can use it directly.
-// No CORS: the client is a native app, which doesn't send browser origins.
 export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: AppOptions = {}) {
   const app = express();
 
@@ -24,6 +24,8 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   if (env.NODE_ENV === "production") app.set("trust proxy", 1);
 
   app.use(helmet());
+  // Off unless CORS_ORIGINS is set: the client is a native app, which isn't subject to CORS.
+  if (env.CORS_ORIGINS.length > 0) app.use(cors({ origin: env.CORS_ORIGINS }));
   app.use(express.json({ limit: "100kb" }));
 
   if (limitAuth) {
