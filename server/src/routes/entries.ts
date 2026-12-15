@@ -1,0 +1,137 @@
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../db.ts";
+import { nextChangeSeq, requireCanEdit, requireMember } from "../lib/access.ts";
+import { entrySelect, toEntryJson } from "../lib/entries.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { idParam } from "../lib/ids.ts";
+import { parse } from "../lib/validate.ts";
+import { currentUser, requireAuth } from "../middleware/require-auth.ts";
+
+// Mounted at /api/projects/:projectId. mergeParams makes projectId visible here,
+// but Express's types can't know that, hence projectIdOf().
+export const entriesRouter = Router({ mergeParams: true });
+const projectIdOf = (params: object) => idParam((params as { projectId?: string }).projectId, "Project");
+entriesRouter.use(requireAuth);
+
+const entrySchema = z
+  .object({
+    date: z.iso.date(),
+    note: z.string().trim().min(1).max(10_000),
+    latitude: z.number().min(-90).max(90).nullable().default(null),
+    longitude: z.number().min(-180).max(180).nullable().default(null),
+    accuracyM: z.number().min(0).max(100_000).nullable().default(null),
+    // When the entry was written on the phone.
+    recordedAt: z.iso.datetime({ offset: true }),
+    // The version the phone last saw. Absent when the phone is creating the entry.
+    baseVersion: z.number().int().min(1).optional(),
+  })
+  .refine((e) => (e.latitude === null) === (e.longitude === null), {
+    message: "latitude and longitude must be sent together",
+  });
+
+const changesQuery = z.object({
+  since: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+});
+
+const deleteQuery = z.object({ baseVersion: z.coerce.number().int().min(1).optional() });
+
+// 409 with the server's copy, so the app can show both versions or merge.
+const conflict = (entry: Parameters<typeof toEntryJson>[0]) =>
+  new HttpError(409, "This entry was changed on the server", { entry: toEntryJson(entry) });
+
+// Create or update an entry. The phone picks the id, so retrying after a lost
+// response never creates a duplicate.
+entriesRouter.put("/entries/:entryId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = projectIdOf(req.params);
+  const entryId = idParam(req.params.entryId, "Entry");
+  const role = await requireMember(projectId, user.id);
+  const { baseVersion, ...fields } = parse(entrySchema, req.body);
+  const data = { ...fields, date: new Date(fields.date), recordedAt: new Date(fields.recordedAt) };
+
+  const result = await prisma.$transaction(async (tx) => {
+    const seq = await nextChangeSeq(tx, projectId);
+    const existing = await tx.entry.findUnique({ where: { id: entryId }, select: { ...entrySelect, authorId: true } });
+
+    if (!existing) {
+      // The phone believes the server has this entry, but it doesn't.
+      if (baseVersion !== undefined) throw new HttpError(404, "Entry not found");
+      const entry = await tx.entry.create({
+        data: { ...data, id: entryId, projectId, authorId: user.id, seq },
+        select: entrySelect,
+      });
+      return { status: 201, entry };
+    }
+
+    if (existing.projectId !== projectId) throw new HttpError(409, "That entry id is already in use");
+    requireCanEdit(role, existing.authorId, user.id);
+    const { authorId: _authorId, ...current } = existing;
+    if (existing.deletedAt) throw conflict(current);
+
+    // No baseVersion means "create". If the create already landed (the phone lost the
+    // response and retried), treat the retry as an edit of version 1.
+    const base = baseVersion ?? (existing.authorId === user.id && existing.version === 1 ? 1 : undefined);
+    if (base !== existing.version) throw conflict(current);
+
+    const entry = await tx.entry.update({
+      where: { id: entryId },
+      data: { ...data, version: { increment: 1 }, seq },
+      select: entrySelect,
+    });
+    return { status: 200, entry };
+  });
+
+  res.status(result.status).json({ entry: toEntryJson(result.entry) });
+});
+
+// Soft delete: the row stays as a tombstone so other phones learn about it from the
+// change feed. Deleting an already deleted entry succeeds, so retries are safe.
+entriesRouter.delete("/entries/:entryId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = projectIdOf(req.params);
+  const entryId = idParam(req.params.entryId, "Entry");
+  const role = await requireMember(projectId, user.id);
+  const { baseVersion } = parse(deleteQuery, req.query);
+
+  await prisma.$transaction(async (tx) => {
+    const seq = await nextChangeSeq(tx, projectId);
+    const existing = await tx.entry.findUnique({ where: { id: entryId }, select: { ...entrySelect, authorId: true } });
+    if (!existing || existing.projectId !== projectId) throw new HttpError(404, "Entry not found");
+    requireCanEdit(role, existing.authorId, user.id);
+    if (existing.deletedAt) return;
+    const { authorId: _authorId, ...current } = existing;
+    // Optional: don't delete over someone else's edit the phone hasn't seen.
+    if (baseVersion !== undefined && baseVersion !== existing.version) throw conflict(current);
+
+    await tx.entry.update({
+      where: { id: entryId },
+      data: { deletedAt: new Date(), version: { increment: 1 }, seq },
+    });
+  });
+
+  res.status(204).end();
+});
+
+// Everything that changed in the project after change number `since`, oldest first,
+// including deleted entries. The phone stores `cursor` and passes it as `since` next time.
+entriesRouter.get("/changes", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = projectIdOf(req.params);
+  await requireMember(projectId, user.id);
+  const { since, limit } = parse(changesQuery, req.query);
+
+  const rows = await prisma.entry.findMany({
+    where: { projectId, seq: { gt: since } },
+    orderBy: { seq: "asc" },
+    take: limit + 1,
+    select: entrySelect,
+  });
+  const page = rows.slice(0, limit);
+  res.json({
+    entries: page.map(toEntryJson),
+    cursor: page.at(-1)?.seq ?? since,
+    hasMore: rows.length > limit,
+  });
+});

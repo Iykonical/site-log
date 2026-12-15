@@ -1,0 +1,58 @@
+import express from "express";
+import { rateLimit } from "express-rate-limit";
+import helmet from "helmet";
+import { env } from "./env.ts";
+import { HttpError } from "./lib/http-error.ts";
+import { errorHandler } from "./middleware/error-handler.ts";
+import { authRouter } from "./routes/auth.ts";
+import { entriesRouter } from "./routes/entries.ts";
+import { photosRouter } from "./routes/photos.ts";
+import { projectsRouter } from "./routes/projects.ts";
+
+type AppOptions = {
+  // Limit auth attempts per IP. Off in most tests, which sign up many users from one IP.
+  rateLimit?: boolean;
+};
+
+// Builds the Express app without starting a server, so tests can use it directly.
+// No CORS: the client is a native app, which doesn't send browser origins.
+export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: AppOptions = {}) {
+  const app = express();
+
+  // Behind a hosting proxy, req.ip must come from X-Forwarded-For so each phone is
+  // rate-limited separately. UNVERIFIED for the eventual host: 1 hop is typical.
+  if (env.NODE_ENV === "production") app.set("trust proxy", 1);
+
+  app.use(helmet());
+  app.use(express.json({ limit: "100kb" }));
+
+  if (limitAuth) {
+    const limiter = (windowMinutes: number, limit: number, message: string, skipSuccessfulRequests = false) =>
+      rateLimit({
+        windowMs: windowMinutes * 60 * 1000,
+        limit,
+        skipSuccessfulRequests,
+        standardHeaders: "draft-8",
+        legacyHeaders: false,
+        message: { error: message },
+      });
+    app.use("/api/auth/login", limiter(15, 10, "Too many login attempts. Try again in 15 minutes.", true));
+    app.use("/api/auth/signup", limiter(60, 5, "Too many accounts created from this network. Try again later."));
+    app.use("/api/auth/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
+  }
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+  app.use("/api/auth", authRouter);
+  app.use("/api/projects", projectsRouter);
+  app.use("/api/projects/:projectId", entriesRouter);
+  app.use("/api", photosRouter);
+
+  app.use(() => {
+    throw new HttpError(404, "Not found");
+  });
+  app.use(errorHandler);
+
+  return app;
+}

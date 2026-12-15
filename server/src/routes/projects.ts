@@ -1,0 +1,166 @@
+import { Router } from "express";
+import { z } from "zod";
+import type { Prisma } from "../../generated/prisma/client.ts";
+import { prisma } from "../db.ts";
+import { requireManager, requireMember } from "../lib/access.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { idParam } from "../lib/ids.ts";
+import { storage } from "../lib/storage.ts";
+import { publicUserSelect } from "../lib/users.ts";
+import { parse } from "../lib/validate.ts";
+import { currentUser, requireAuth } from "../middleware/require-auth.ts";
+
+export const projectsRouter = Router();
+projectsRouter.use(requireAuth);
+
+const role = z.enum(["MANAGER", "SUPERVISOR"]);
+const projectSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  address: z.string().trim().max(300).optional(),
+});
+const addMemberSchema = z.object({ email: z.string().trim().toLowerCase().pipe(z.email()), role: role.default("SUPERVISOR") });
+const changeRoleSchema = z.object({ role });
+
+// Projects the user belongs to, with their role in each.
+projectsRouter.get("/", async (req, res) => {
+  const user = currentUser(req);
+  const memberships = await prisma.projectMember.findMany({
+    where: { userId: user.id },
+    include: { project: { include: { _count: { select: { entries: { where: { deletedAt: null } } } } } } },
+    orderBy: { project: { createdAt: "desc" } },
+  });
+  res.json({
+    projects: memberships.map(({ role, project }) => ({
+      id: project.id,
+      name: project.name,
+      address: project.address,
+      role,
+      entryCount: project._count.entries,
+    })),
+  });
+});
+
+projectsRouter.post("/", async (req, res) => {
+  const user = currentUser(req);
+  const data = parse(projectSchema, req.body);
+  const project = await prisma.project.create({
+    data: { ...data, members: { create: { userId: user.id, role: "MANAGER" } } },
+  });
+  res.status(201).json({ project: { id: project.id, name: project.name, address: project.address, role: "MANAGER" } });
+});
+
+projectsRouter.get("/:projectId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  const myRole = await requireMember(projectId, user.id);
+  const project = await prisma.project.findUniqueOrThrow({
+    where: { id: projectId },
+    include: { members: { include: { user: { select: publicUserSelect } }, orderBy: { createdAt: "asc" } } },
+  });
+  res.json({
+    project: {
+      id: project.id,
+      name: project.name,
+      address: project.address,
+      role: myRole,
+      members: project.members.map((m) => ({ ...m.user, role: m.role })),
+    },
+  });
+});
+
+projectsRouter.patch("/:projectId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, user.id);
+  const data = parse(projectSchema.partial(), req.body);
+  const project = await prisma.project.update({ where: { id: projectId }, data });
+  res.json({ project: { id: project.id, name: project.name, address: project.address } });
+});
+
+projectsRouter.delete("/:projectId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, user.id);
+
+  const photos = await prisma.photo.findMany({ where: { entry: { projectId } }, select: { id: true } });
+  await prisma.project.delete({ where: { id: projectId } }); // entries and photo rows cascade
+  // Files go after the rows: a leftover file is harmless, a row pointing at no file is not.
+  await Promise.all(photos.map((p) => storage.delete(p.id).catch((err) => console.error("photo cleanup", err))));
+  res.status(204).end();
+});
+
+projectsRouter.post("/:projectId/members", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, user.id);
+  const { email, role } = parse(addMemberSchema, req.body);
+
+  const invitee = await prisma.user.findUnique({ where: { email }, select: publicUserSelect });
+  if (!invitee) throw new HttpError(404, "No user with that email");
+  const existing = await prisma.projectMember.findUnique({
+    where: { projectId_userId: { projectId, userId: invitee.id } },
+  });
+  if (existing) throw new HttpError(409, "Already a member of this project");
+
+  await prisma.projectMember.create({ data: { projectId, userId: invitee.id, role } });
+  res.status(201).json({ member: { ...invitee, role } });
+});
+
+// Role changes and removals keep at least one manager, checked under a lock on the
+// project row so two managers demoting each other at once can't leave none.
+async function withManagerGuard(
+  projectId: string,
+  targetId: string,
+  change: (tx: Prisma.TransactionClient) => Promise<void>,
+  demotes: boolean,
+) {
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
+    const target = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: targetId } } });
+    if (!target) throw new HttpError(404, "Member not found");
+    if (demotes && target.role === "MANAGER") {
+      const managers = await tx.projectMember.count({ where: { projectId, role: "MANAGER" } });
+      if (managers === 1) throw new HttpError(400, "A project needs at least one manager");
+    }
+    await change(tx);
+  });
+}
+
+projectsRouter.patch("/:projectId/members/:userId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  const targetId = idParam(req.params.userId, "Member");
+  await requireManager(projectId, user.id);
+  const { role } = parse(changeRoleSchema, req.body);
+
+  await withManagerGuard(
+    projectId,
+    targetId,
+    async (tx) => {
+      await tx.projectMember.update({ where: { projectId_userId: { projectId, userId: targetId } }, data: { role } });
+    },
+    role !== "MANAGER",
+  );
+  res.json({ member: { id: targetId, role } });
+});
+
+// Managers remove anyone; anyone can remove themselves (leave the project).
+projectsRouter.delete("/:projectId/members/:userId", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  const targetId = idParam(req.params.userId, "Member");
+  const myRole = await requireMember(projectId, user.id);
+  if (myRole !== "MANAGER" && targetId !== user.id) {
+    throw new HttpError(403, "Only project managers can do that");
+  }
+
+  await withManagerGuard(
+    projectId,
+    targetId,
+    async (tx) => {
+      await tx.projectMember.delete({ where: { projectId_userId: { projectId, userId: targetId } } });
+    },
+    true,
+  );
+  res.status(204).end();
+});
