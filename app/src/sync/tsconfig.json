@@ -1,0 +1,16 @@
+{
+  // This folder is shared with the server's sync tests (server/tests/sync), which run
+  // in CI without the app's node_modules. So it doesn't extend expo/tsconfig.base; these
+  // are the settings from it (and app/tsconfig.json) that the sync code relies on.
+  // The app's own type check still uses app/tsconfig.json for these files.
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["*.ts"]
+}
