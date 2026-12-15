@@ -36,7 +36,20 @@ export default function ProjectScreen() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Stack.Screen options={{ title: project?.name ?? "" }} />
+      <Stack.Screen
+        options={{
+          title: project?.name ?? "",
+          headerRight: () => (
+            <Pressable
+              onPress={() => router.push({ pathname: "/project/[id]/report", params: { id } })}
+              accessibilityRole="button"
+              hitSlop={8}
+            >
+              <Text style={styles.headerLink}>Report</Text>
+            </Pressable>
+          ),
+        }}
+      />
       <SectionList
         sections={sections}
         keyExtractor={(e) => e.id}
@@ -132,6 +145,7 @@ function formatDay(date: string): string {
 const styles = StyleSheet.create({
   list: { padding: 16, paddingBottom: 112, gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" },
   muted: { color: colors.muted },
+  headerLink: { color: colors.accent, fontWeight: "600", fontSize: 16, paddingHorizontal: 8 },
   empty: { color: colors.muted, textAlign: "center", marginTop: 32, paddingHorizontal: 24 },
   day: { fontSize: 13, fontWeight: "700", color: colors.muted, textTransform: "uppercase", marginTop: 12, marginBottom: 4 },
   card: { backgroundColor: colors.card, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 8 },

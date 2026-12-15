@@ -53,7 +53,7 @@ photosRouter.put(
     }
 
     // Bytes first, then the row: a row must never point at a missing file.
-    await storage.put(photoId, data);
+    await storage.put(photoId, data, actualType);
     try {
       const photo = await prisma.$transaction(async (tx) => {
         const seq = await nextChangeSeq(tx, entry.projectId);

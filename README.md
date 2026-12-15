@@ -2,14 +2,16 @@
 
 An offline-first app for logging daily progress on construction sites. Supervisors record notes, photos and GPS location on their phones, even with no signal; entries sync to the server when the phone reconnects, and managers see every site's progress.
 
-**Status:** Milestone 3 of 4 complete (API, phone app, and full offline support; deployment is next).
+**Status:** All 4 milestones built. Live deployment and the Android APK: see [DEPLOY.md](DEPLOY.md).
+
+<!-- After deploying, add: **Live API:** https://… · **Android APK:** link from EAS · **Demo video:** link -->
 
 | Milestone | Scope | Status |
 |---|---|---|
 | 1. API | Token auth for phones, projects and roles, offline-safe entries, change feed, photo upload | Done |
 | 2. The app | React Native (Expo): login, projects, entry form with camera and location | Done |
 | 3. Offline sync | Local database on the phone, upload queue, retries, conflict handling | Done |
-| 4. Ship it | Deploy, cloud photo storage, PDF progress report, Android build, demo video | Next |
+| 4. Ship it | Cloudflare R2 photo storage, PDF progress report, Render deploy, Android build (EAS), CI | Done |
 
 ## Features
 
@@ -22,6 +24,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - Edit and delete entries (managers: any entry; supervisors: their own)
 - When the same entry was changed on two devices, the app shows both versions and you choose
 - A status line on every screen says whether everything has reached the server
+- **PDF progress reports** for any period up to 31 days: every entry and photo, grouped by day, shared from the phone by email, WhatsApp or Files
 
 ## Tech stack
 
@@ -30,6 +33,9 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - **API:** Node.js, Express 5, TypeScript, Zod validation
 - **Database:** PostgreSQL with Prisma ORM 7
 - **Auth:** bcrypt, short-lived JWT access tokens, rotating refresh tokens stored hashed
+- **Photos:** Cloudflare R2 (S3 API) in production, local disk in development
+- **Reports:** PDFKit, built on the server
+- **Hosting:** Render (API), Neon (Postgres), EAS Build (Android APK), GitHub Actions (CI)
 - **Tests:** Vitest + Supertest against a real test database, including concurrency tests, and sync tests that run the app's sync engine against the real API
 
 ## Running locally
@@ -93,6 +99,7 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | GET | `/projects/:id/changes?since=N` | Every entry changed after change number N, including deletions |
 | PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB) |
 | GET / DELETE | `/photos/:photoId` | Download / delete a photo |
+| GET | `/projects/:id/report?from&to&tz` | PDF progress report for up to 31 days, times in the given time zone |
 
 **Roles:** managers edit the project, its members and any entry. Supervisors log entries and edit their own.
 
@@ -112,7 +119,11 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 
 **Photos are checked by their bytes.** The `Content-Type` header is only the client's claim. The server reads the file's first bytes and accepts only real JPEG, PNG or WebP files of the claimed type.
 
-**Photo storage behind an interface.** Photos are on local disk for development. Routes only use a small storage interface, so production can use a cloud bucket (Milestone 4) without changing routes. Bytes are written before the database row, so a row never points at a missing file.
+**Photo storage behind an interface.** Routes only use a three-method storage interface: local disk in development and tests, a private Cloudflare R2 bucket in production (Render's disk is wiped on every deploy). Bytes are written before the database row, so a row never points at a missing file. The API refuses to start in production without R2 settings, so photos can't silently end up on the temporary disk. The bucket is private: photos go through the API, which checks project membership.
+
+**Reports are built on the server.** The server already has every entry and photo, so the phone downloads one finished PDF instead of fetching every photo to build it. Periods are capped at 31 days and photos at 120 per report, so a report can't exhaust a small server's memory. Times are printed in the phone's time zone (the server runs in UTC). The layout keeps a day's heading with its first entry and a note with its first row of photos across page breaks.
+
+**Requests time out.** A request on a weak or wrong network often hangs instead of failing. Every request gives up after 15 s (photos and reports: 60 s) and counts as "offline", so the app shows that and retries, instead of spinning forever.
 
 **The app saves a refresh token, not a password.** On phones it's stored in the iOS Keychain / Android Keystore via expo-secure-store; the access token lives only in memory. When an access token is about to expire, the app refreshes it first. Simultaneous requests share one refresh, because each refresh token works only once and a second parallel refresh would fail.
 
@@ -139,6 +150,7 @@ app/
   src/lib/api.ts           requests, token refresh
   src/lib/media.ts         camera/library, resizing, GPS
   src/lib/upload.ts        raw photo upload (upload.web.ts: browser version)
+  src/lib/report.ts        download the PDF report and open the share sheet
   src/sync/db.ts           local database schema
   src/sync/store.ts        every local read and write the screens use
   src/sync/engine.ts       one sync: push the outbox, pull the change feed
@@ -148,9 +160,14 @@ server/
   src/app.ts               Express app (routes, security headers, rate limits)
   src/lib/sessions.ts      refresh token rotation and theft detection
   src/lib/access.ts        membership, roles, change counter
-  src/lib/storage.ts       photo storage interface + local disk version
-  src/routes/              auth, projects, entries, photos
+  src/lib/storage.ts       photo storage: local disk and Cloudflare R2
+  src/lib/report.ts        PDF report layout
+  src/routes/              auth, projects, entries, photos, report
   tests/                   API tests against a real database
   tests/sync/              the app's sync engine against the real API, with
                            simulated phones that go offline or lose responses
+render.yaml                Render deploy (API)
+app/eas.json               Android build profiles
+DEPLOY.md                  deploy steps: R2, Neon, Render, EAS
+DEMO.md                    demo video script
 ```

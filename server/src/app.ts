@@ -7,6 +7,7 @@ import { HttpError } from "./lib/http-error.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { authRouter } from "./routes/auth.ts";
 import { entriesRouter } from "./routes/entries.ts";
+import { reportRouter } from "./routes/report.ts";
 import { photosRouter } from "./routes/photos.ts";
 import { projectsRouter } from "./routes/projects.ts";
 
@@ -49,6 +50,7 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   app.use("/api/auth", authRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
+  app.use("/api/projects/:projectId", reportRouter);
   app.use("/api", photosRouter);
 
   app.use(() => {

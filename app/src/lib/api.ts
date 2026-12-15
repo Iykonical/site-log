@@ -15,6 +15,22 @@ export class ApiError extends Error {
 
 export const isOffline = (err: unknown) => err instanceof ApiError && err.status === 0;
 
+// A request on a weak or wrong network often hangs instead of failing. Give up after a
+// while and treat it as "no connection", so the app shows offline instead of spinning.
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+export async function fetchWithTimeout(url: string, init: RequestInit = {}, ms = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch {
+    throw new ApiError(0, "Can't reach the server");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---- Session -------------------------------------------------------------
 // The access token is short-lived (15 min) and kept in memory. When it's about to
 // expire, or a request gets 401, the refresh token is swapped for a new pair.
@@ -51,7 +67,7 @@ export function refreshSession(): Promise<RefreshResult> {
     if (!refreshToken) return "invalid";
     let res: Response;
     try {
-      res = await fetch(`${API_URL}/api/auth/refresh`, {
+      res = await fetchWithTimeout(`${API_URL}/api/auth/refresh`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
@@ -94,15 +110,11 @@ export async function api<T>(path: string, { method = "GET", body, auth = true }
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = `Bearer ${token}`;
-    try {
-      return await fetch(`${API_URL}/api${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    } catch {
-      throw new ApiError(0, "Can't reach the server");
-    }
+    return fetchWithTimeout(`${API_URL}/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   };
 
   let res = await send(auth ? await freshAccessToken() : null);
