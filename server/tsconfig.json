@@ -10,7 +10,18 @@
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src", "tests", "generated", "prisma.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "generated",
+    "prisma.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": [
+    "tests/sync"
+  ]
 }

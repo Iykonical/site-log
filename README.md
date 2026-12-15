@@ -2,14 +2,14 @@
 
 An offline-first app for logging daily progress on construction sites. Supervisors record notes, photos and GPS location on their phones, even with no signal; entries sync to the server when the phone reconnects, and managers see every site's progress.
 
-**Status:** Milestone 2 of 4 complete (API + working phone app; offline sync is next).
+**Status:** Milestone 3 of 4 complete (API, phone app, and full offline support; deployment is next).
 
 | Milestone | Scope | Status |
 |---|---|---|
 | 1. API | Token auth for phones, projects and roles, offline-safe entries, change feed, photo upload | Done |
 | 2. The app | React Native (Expo): login, projects, entry form with camera and location | Done |
-| 3. Offline sync | Local database on the phone, upload queue, retries, conflict handling | Next |
-| 4. Ship it | Deploy, cloud photo storage, PDF progress report, Android build, demo video | Planned |
+| 3. Offline sync | Local database on the phone, upload queue, retries, conflict handling | Done |
+| 4. Ship it | Deploy, cloud photo storage, PDF progress report, Android build, demo video | Next |
 
 ## Features
 
@@ -18,16 +18,19 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - A timeline of each site's entries, grouped by day
 - New entries with a note, photos from the camera or library, and the phone's GPS position
 - Photos are shrunk to 1600 px JPEGs on the phone before upload (a 12 MP photo goes from several MB to a few hundred KB)
-- A failed save keeps everything on screen; tapping Save again finishes it without creating a duplicate
+- **Works with no signal.** Entries, edits, deletions and photos save on the phone instantly and upload in the background when there's a connection. The app opens and shows every project offline.
+- Edit and delete entries (managers: any entry; supervisors: their own)
+- When the same entry was changed on two devices, the app shows both versions and you choose
+- A status line on every screen says whether everything has reached the server
 
 ## Tech stack
 
-- **App:** React Native with Expo (SDK 58), Expo Router, TanStack Query, expo-secure-store, expo-image-picker, expo-location
+- **App:** React Native with Expo (SDK 58), Expo Router, expo-sqlite (local database), NetInfo, expo-secure-store, expo-image-picker, expo-location
 
 - **API:** Node.js, Express 5, TypeScript, Zod validation
 - **Database:** PostgreSQL with Prisma ORM 7
 - **Auth:** bcrypt, short-lived JWT access tokens, rotating refresh tokens stored hashed
-- **Tests:** Vitest + Supertest against a real test database, including concurrency tests
+- **Tests:** Vitest + Supertest against a real test database, including concurrency tests, and sync tests that run the app's sync engine against the real API
 
 ## Running locally
 
@@ -66,7 +69,7 @@ npx expo start
 
 ### The app in a browser (for development)
 
-Set `CORS_ORIGINS="http://localhost:8081"` in `server/.env`, keep `EXPO_PUBLIC_API_URL=http://localhost:4010` in `app/.env`, then `npx expo start --web`. Camera and GPS behave differently in a browser, so test those on a phone.
+Set `CORS_ORIGINS="http://localhost:8081"` in `server/.env`, keep `EXPO_PUBLIC_API_URL=http://localhost:4010` in `app/.env`, then `npx expo start --web`. Camera and GPS behave differently in a browser, so test those on a phone. The local database works in the browser too (SQLite compiled to WebAssembly); `app/metro.config.js` adds the headers it needs.
 
 ## API
 
@@ -113,7 +116,17 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 
 **The app saves a refresh token, not a password.** On phones it's stored in the iOS Keychain / Android Keystore via expo-secure-store; the access token lives only in memory. When an access token is about to expire, the app refreshes it first. Simultaneous requests share one refresh, because each refresh token works only once and a second parallel refresh would fail.
 
-**A failed save can be retried safely.** The new-entry screen creates the entry's id and each photo's id once, when the form opens or the photo is picked. If saving fails halfway (say the entry saved but photo 2 didn't), tapping Save re-sends the same ids: the server updates the entry instead of duplicating it and skips photos it already has. Milestone 3 replaces the manual retry with an automatic background queue.
+**The phone's database is the source of truth for the screens.** Every screen reads from SQLite on the phone, never directly from the API, so the app behaves the same with or without signal. Saving writes to SQLite and an *outbox* table in one transaction, then returns immediately. A background sync sends the outbox, then pulls everyone else's changes through the change feed, starting from the last position it saw.
+
+**Sync runs in a specific order, and retries are safe.** Changes go out oldest first, and an entry's photos wait until the entry itself is on the server. The outbox stores *what* changed, not a copy of the data, so five offline edits of one entry go out as a single request with the latest text. Because ids come from the phone, a request whose response was lost can simply be sent again: the server never creates a duplicate. And if a resent edit comes back as a "conflict" whose server copy is identical to ours, it was our own earlier attempt, so the app accepts it quietly.
+
+**Two kinds of failure.** No connection, server errors (5xx) and rate limits stop the sync and keep everything queued; it retries after 5 s, then 10 s, 20 s… up to 5 minutes, and also when the connection returns, when the app comes back to the foreground, and every minute while it's open. A change the server refuses (for example, a supervisor editing someone else's entry) can't succeed by retrying, so it's taken out of the queue and the entry is marked for the user to retry or discard, without holding up other entries.
+
+**Conflicts are the user's decision, and nothing is lost silently.** If someone else changed an entry you edited offline, the entry shows both versions: *keep mine* sends yours on top of theirs, *use theirs* drops yours. If someone *deleted* it while you were editing, you can keep your text as a new entry. Deletions made on another device otherwise win.
+
+**Photos are kept until they've uploaded.** A picked photo is moved out of the image picker's cache (which the OS may clear) into the app's documents folder. Photos you took show from that file, even offline; photos from other people load from the server.
+
+**One person's data per phone.** If someone else logs in on the same phone, the previous user's local data is wiped first. Logging out also wipes it, and warns first if anything hasn't reached the server yet.
 
 **Photos are re-encoded as JPEG on the phone.** Besides shrinking them, this turns iPhone HEIC photos into JPEG, which the API accepts.
 
@@ -126,6 +139,10 @@ app/
   src/lib/api.ts           requests, token refresh
   src/lib/media.ts         camera/library, resizing, GPS
   src/lib/upload.ts        raw photo upload (upload.web.ts: browser version)
+  src/sync/db.ts           local database schema
+  src/sync/store.ts        every local read and write the screens use
+  src/sync/engine.ts       one sync: push the outbox, pull the change feed
+  src/sync/sync-service.ts when to sync: triggers, retries with backoff, status
 server/
   prisma/schema.prisma     data model
   src/app.ts               Express app (routes, security headers, rate limits)
@@ -134,4 +151,6 @@ server/
   src/lib/storage.ts       photo storage interface + local disk version
   src/routes/              auth, projects, entries, photos
   tests/                   API tests against a real database
+  tests/sync/              the app's sync engine against the real API, with
+                           simulated phones that go offline or lose responses
 ```

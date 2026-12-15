@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -77,6 +79,17 @@ export function Banner({ kind = "error", children }: { kind?: "error" | "info"; 
     <View style={[styles.banner, { backgroundColor: error ? colors.dangerBg : colors.infoBg }]} accessibilityRole="alert">
       <Text style={{ color: error ? colors.danger : colors.info }}>{children}</Text>
     </View>
+  );
+}
+
+// A yes/no question. Alert has no web implementation, so the browser build uses confirm().
+export function confirm(title: string, message: string, okLabel: string): Promise<boolean> {
+  if (Platform.OS === "web") return Promise.resolve(window.confirm(`${title}\n\n${message}`));
+  return new Promise((resolve) =>
+    Alert.alert(title, message, [
+      { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+      { text: okLabel, style: "destructive", onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) }),
   );
 }
 

@@ -1,43 +1,76 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { router, Stack } from "expo-router";
 import { useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useAuth, useUser } from "../auth";
 import { api, errorMessage, isOffline } from "../lib/api";
-import { projectsKey, useProjects } from "../lib/queries";
-import type { ProjectSummary } from "../lib/types";
-import { Banner, Button, colors, Field } from "../ui";
+import { SyncBar } from "../sync-bar";
+import { useDb, useLocalQuery, useSyncStatus } from "../sync/local";
+import { deleteAllPhotoFiles } from "../sync/photo-files";
+import { listProjects, pendingChangeCount, wipeLocalData } from "../sync/store";
+import { requestSync, stopSync } from "../sync/sync-service";
+import { Banner, Button, colors, confirm, Field } from "../ui";
+
+type ProjectItem = Awaited<ReturnType<typeof listProjects>>[number];
 
 export default function ProjectsScreen() {
   const { logout } = useAuth();
   const user = useUser();
-  const projects = useProjects();
+  const db = useDb();
+  const projects = useLocalQuery(listProjects, []);
+  const sync = useSyncStatus();
   const [creating, setCreating] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function onLogout() {
+    await requestSync(); // last chance to upload
+    const unsent = await pendingChangeCount(db);
+    if (
+      unsent > 0 &&
+      !(await confirm(
+        "Log out?",
+        `${unsent} ${unsent === 1 ? "entry hasn't" : "entries haven't"} reached the server yet. Logging out deletes ${unsent === 1 ? "it" : "them"} from this phone.`,
+        "Log out anyway",
+      ))
+    ) {
+      return;
+    }
+    stopSync();
+    await wipeLocalData(db);
+    deleteAllPhotoFiles();
+    await logout();
+  }
+
+  const firstLoad = projects?.length === 0 && sync.lastSyncedAt === null && sync.state === "syncing";
 
   return (
     <>
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable onPress={logout} accessibilityRole="button" hitSlop={8}>
+            <Pressable onPress={onLogout} accessibilityRole="button" hitSlop={8}>
               <Text style={styles.headerLink}>Log out</Text>
             </Pressable>
           ),
         }}
       />
       <FlatList
-        data={projects.data ?? []}
+        data={projects ?? []}
         keyExtractor={(p) => p.id}
         contentContainerStyle={styles.list}
-        refreshControl={<RefreshControl refreshing={projects.isRefetching} onRefresh={() => void projects.refetch()} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={async () => {
+              setRefreshing(true);
+              await requestSync();
+              setRefreshing(false);
+            }}
+          />
+        }
         ListHeaderComponent={
           <View style={styles.header}>
             <Text style={styles.greeting}>Hi {user.name.split(" ")[0]}</Text>
-            {projects.error && (
-              <Banner kind={isOffline(projects.error) ? "info" : "error"}>
-                {isOffline(projects.error) ? "You're offline. Pull down to try again." : errorMessage(projects.error)}
-              </Banner>
-            )}
+            <SyncBar />
             {creating ? (
               <NewProjectForm onDone={() => setCreating(false)} />
             ) : (
@@ -46,11 +79,11 @@ export default function ProjectsScreen() {
           </View>
         }
         ListEmptyComponent={
-          projects.isPending ? (
+          projects === undefined || firstLoad ? (
             <ActivityIndicator color={colors.accent} style={{ marginTop: 32 }} />
-          ) : projects.data ? (
+          ) : (
             <Text style={styles.empty}>No projects yet. Create one, or ask a manager to add you to theirs.</Text>
-          ) : undefined
+          )
         }
         renderItem={({ item }) => <ProjectRow project={item} />}
       />
@@ -58,7 +91,7 @@ export default function ProjectsScreen() {
   );
 }
 
-function ProjectRow({ project }: { project: ProjectSummary }) {
+function ProjectRow({ project }: { project: ProjectItem }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -70,42 +103,45 @@ function ProjectRow({ project }: { project: ProjectSummary }) {
       <Text style={styles.meta}>
         {project.entryCount} {project.entryCount === 1 ? "entry" : "entries"} ·{" "}
         {project.role === "MANAGER" ? "Manager" : "Supervisor"}
+        {project.pendingCount > 0 ? ` · ${project.pendingCount} waiting to upload` : ""}
       </Text>
     </Pressable>
   );
 }
 
+// Creating a project needs the server (it decides who's a member), so it's online-only.
 function NewProjectForm({ onDone }: { onDone: () => void }) {
-  const qc = useQueryClient();
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
-  const create = useMutation({
-    mutationFn: () => api("/projects", { method: "POST", body: { name, address } }),
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: projectsKey });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api("/projects", { method: "POST", body: { name, address } });
+      await requestSync();
       onDone();
-    },
-  });
+    } catch (err) {
+      setError(isOffline(err) ? "Creating a project needs a connection. Try again when you're online." : errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <View style={[styles.card, { gap: 12 }]}>
-      {create.error && <Banner>{errorMessage(create.error)}</Banner>}
+      {error && <Banner>{error}</Banner>}
       <Field label="Project name" value={name} onChangeText={setName} placeholder="Riverside Apartments" autoFocus />
       <Field label="Site address (optional)" value={address} onChangeText={setAddress} placeholder="KN 5 Rd, Kigali" />
       <View style={styles.row}>
         <Button title="Cancel" variant="secondary" onPress={onDone} style={{ flex: 1 }} />
-        <Button
-          title="Create"
-          onPress={() => create.mutate()}
-          loading={create.isPending}
-          disabled={!name.trim()}
-          style={{ flex: 1 }}
-        />
+        <Button title="Create" onPress={create} loading={busy} disabled={!name.trim()} style={{ flex: 1 }} />
       </View>
     </View>
   );
 }
-
 
 const styles = StyleSheet.create({
   list: { padding: 16, gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" },

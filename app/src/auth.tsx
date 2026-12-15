@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, refreshSession, saveTokens, setSignedOutHandler } from "./lib/api";
 import { tokenStore } from "./lib/token-store";
@@ -19,14 +18,12 @@ type AuthContextValue = AuthState & {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const qc = useQueryClient();
   const [state, setState] = useState<AuthState>({ status: "loading" });
 
   const signOutLocally = useCallback(async () => {
     await clearTokens();
-    qc.clear();
     setState({ status: "signedOut" });
-  }, [qc]);
+  }, []);
 
   useEffect(() => {
     setSignedOutHandler(() => void signOutLocally());

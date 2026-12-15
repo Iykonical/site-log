@@ -1,0 +1,11 @@
+{
+  // The sync tests import the app's sync code, which is bundled by Metro rather than
+  // run by Node, so they're type-checked with bundler-style resolution like the app.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "preserve",
+    "moduleResolution": "bundler"
+  },
+  "include": ["tests/sync", "src/types"],
+  "exclude": []
+}

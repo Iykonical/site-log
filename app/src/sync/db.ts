@@ -1,0 +1,82 @@
+// The small database interface the sync code uses. On the phone it's backed by
+// expo-sqlite (expo-db.ts); in tests by Node's built-in SQLite (tests/node-db.ts).
+// Both run the same SQL, so tests exercise the real queries.
+export type Param = string | number | null;
+
+export interface Db {
+  exec(sql: string): Promise<void>;
+  run(sql: string, params?: Param[]): Promise<void>;
+  all<T>(sql: string, params?: Param[]): Promise<T[]>;
+  first<T>(sql: string, params?: Param[]): Promise<T | null>;
+  // Runs fn atomically. Use only the `tx` handle inside: other work waits until it ends.
+  transaction(fn: (tx: Db) => Promise<void>): Promise<void>;
+}
+
+// A promise-chain lock, shared by both Db implementations: one transaction (or
+// statement) at a time, so a background sync and a save from the UI can't interleave.
+export function createLock() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return function withLock<T>(fn: () => Promise<T>): Promise<T> {
+    const result = tail.then(fn, fn);
+    tail = result.catch(() => {});
+    return result;
+  };
+}
+
+const SCHEMA_VERSION = 1;
+
+export async function migrate(db: Db): Promise<void> {
+  const row = await db.first<{ user_version: number }>("PRAGMA user_version");
+  if ((row?.user_version ?? 0) >= SCHEMA_VERSION) return;
+  // Schema and version change in one transaction: a failed migration leaves neither.
+  await db.transaction((tx) => tx.exec(`
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      address TEXT NOT NULL,
+      role TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      cursor INTEGER NOT NULL DEFAULT 0       -- change feed position already pulled
+    );
+    CREATE TABLE IF NOT EXISTS entries (
+      id TEXT PRIMARY KEY,
+      projectId TEXT NOT NULL,
+      date TEXT NOT NULL,
+      note TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      accuracyM REAL,
+      recordedAt TEXT NOT NULL,
+      authorId TEXT NOT NULL,
+      authorName TEXT NOT NULL,
+      serverVersion INTEGER,                  -- NULL: not on the server yet
+      localRev INTEGER NOT NULL DEFAULT 0,    -- bumped on every local edit
+      deleted INTEGER NOT NULL DEFAULT 0,     -- deleted here, server not told yet
+      status TEXT NOT NULL DEFAULT 'synced',  -- synced | pending | conflict | failed
+      error TEXT,
+      conflictJson TEXT                       -- the server's copy, when status = conflict
+    );
+    CREATE INDEX IF NOT EXISTS entries_by_project ON entries (projectId, date);
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY,
+      entryId TEXT NOT NULL,
+      localUri TEXT,                          -- file on this phone, if we have one
+      uploaded INTEGER NOT NULL DEFAULT 0,
+      position INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS photos_by_entry ON photos (entryId);
+    -- Changes waiting to be sent, oldest first. Items name what to send, not the data:
+    -- the latest state is read at send time, so several edits go out as one request.
+    CREATE TABLE IF NOT EXISTS outbox (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      kind TEXT NOT NULL,                     -- saveEntry | uploadPhoto | deleteEntry
+      entryId TEXT NOT NULL,
+      photoId TEXT,
+      projectId TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      lastError TEXT
+    );
+    PRAGMA user_version = ${SCHEMA_VERSION};
+  `));
+}

@@ -1,20 +1,14 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { ActivityIndicator } from "react-native";
 import { AuthProvider, useAuth } from "../auth";
+import { LocalDataProvider } from "../sync/local";
 import { Centered, colors } from "../ui";
-
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
-});
 
 export default function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <RootStack />
-      </AuthProvider>
-    </QueryClientProvider>
+    <AuthProvider>
+      <RootStack />
+    </AuthProvider>
   );
 }
 
@@ -31,7 +25,7 @@ function RootStack() {
   }
   const signedIn = auth.status === "signedIn";
 
-  return (
+  const stack = (
     <Stack
       screenOptions={{
         headerTintColor: colors.text,
@@ -42,7 +36,7 @@ function RootStack() {
       <Stack.Protected guard={signedIn}>
         <Stack.Screen name="index" options={{ title: "Projects" }} />
         <Stack.Screen name="project/[id]/index" options={{ title: "" }} />
-        <Stack.Screen name="project/[id]/new" options={{ title: "New entry", presentation: "modal" }} />
+        <Stack.Screen name="project/[id]/entry" options={{ title: "New entry", presentation: "modal" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
@@ -50,4 +44,6 @@ function RootStack() {
       </Stack.Protected>
     </Stack>
   );
+  // Signed in: the screens read from the phone's database, which syncs in the background.
+  return signedIn ? <LocalDataProvider>{stack}</LocalDataProvider> : stack;
 }
