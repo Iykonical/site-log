@@ -4,7 +4,9 @@ An offline-first app for logging daily progress on construction sites. Superviso
 
 **Status:** All 4 milestones built. Live deployment and the Android APK: see [DEPLOY.md](DEPLOY.md).
 
-<!-- After deploying, add: **Live API:** https://… · **Android APK:** link from EAS · **Demo video:** link -->
+**Android APK:** [install from Expo](https://expo.dev/accounts/ikedinachi/projects/site-log/builds/c4208949-ce68-4698-95d2-21f98989dc6b) (open on an Android phone) · **Live API:** [site-log-api.onrender.com](https://site-log-api.onrender.com/api/health) (free tier: the first request after 15 idle minutes takes about a minute)
+
+<!-- Add when recorded: · **Demo video:** link -->
 
 | Milestone | Scope | Status |
 |---|---|---|
