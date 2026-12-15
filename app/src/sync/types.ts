@@ -1,6 +1,7 @@
 // Server shapes (see server/README.md) and local rows.
 export type Role = "MANAGER" | "SUPERVISOR";
-export type ServerProject = { id: string; name: string; address: string; role: Role };
+export type Site = { latitude: number; longitude: number; radiusM: number };
+export type ServerProject = { id: string; name: string; address: string; site: Site | null; role: Role };
 
 export type ServerEntry = {
   id: string;
@@ -10,7 +11,10 @@ export type ServerEntry = {
   latitude: number | null;
   longitude: number | null;
   accuracyM: number | null;
+  mockedLocation: boolean;
   recordedAt: string;
+  // When the server first received the entry.
+  createdAt: string;
   version: number;
   deletedAt: string | null;
   author: { id: string; name: string };
@@ -27,7 +31,9 @@ export type EntryRow = {
   latitude: number | null;
   longitude: number | null;
   accuracyM: number | null;
+  mockedLocation: number; // 1: the phone said the GPS fix was faked
   recordedAt: string;
+  receivedAt: string | null; // when the server first got it; NULL until it has
   authorId: string;
   authorName: string;
   serverVersion: number | null;
@@ -50,4 +56,15 @@ export type OutboxItem = {
   lastError: string | null;
 };
 
-export type ProjectRow = ServerProject & { position: number; cursor: number };
+export type ProjectRow = Omit<ServerProject, "site"> & {
+  siteLatitude: number | null;
+  siteLongitude: number | null;
+  siteRadiusM: number | null;
+  position: number;
+  cursor: number;
+};
+
+export const siteOf = (p: ProjectRow): Site | null =>
+  p.siteLatitude === null || p.siteLongitude === null || p.siteRadiusM === null
+    ? null
+    : { latitude: p.siteLatitude, longitude: p.siteLongitude, radiusM: p.siteRadiusM };

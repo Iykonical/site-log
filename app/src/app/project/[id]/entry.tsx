@@ -4,10 +4,12 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useUser } from "../../../auth";
-import { getLocation, localDate, pickPhoto, type FixResult, type PickedPhoto } from "../../../lib/media";
+import { EvidenceTimes, EvidenceWarnings } from "../../../evidence";
+import { getLocation, localDate, takePhoto, type FixResult, type PickedPhoto } from "../../../lib/media";
 import { useDb, useLocalQuery } from "../../../sync/local";
 import { deletePhotoFiles, keepPhoto } from "../../../sync/photo-files";
 import {
+  getProject,
   deleteEntry,
   discardFailed,
   getEntry,
@@ -18,7 +20,7 @@ import {
   type EntryView,
 } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
-import type { ServerEntry } from "../../../sync/types";
+import { siteOf, type ServerEntry } from "../../../sync/types";
 import { Thumb } from "../../../thumb";
 import { Banner, Button, Centered, colors, confirm } from "../../../ui";
 
@@ -44,6 +46,8 @@ type NewPhoto = PickedPhoto & { id: string };
 function EntryForm({ projectId, existing }: { projectId: string; existing: EntryView | null }) {
   const db = useDb();
   const user = useUser();
+  const project = useLocalQuery((db) => getProject(db, projectId), [projectId]);
+  const site = project ? siteOf(project) : null;
 
   // A new entry's id and time are fixed when the form opens.
   const entryId = useRef(existing?.id ?? randomUUID()).current;
@@ -61,12 +65,12 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
     if (!existing) getLocation().then(setLocation);
   }, [existing]);
 
-  async function addPhoto(source: "camera" | "library") {
+  async function addPhoto() {
     setError(null);
     try {
-      const picked = await pickPhoto(source);
+      const picked = await takePhoto();
       if (picked === "denied") {
-        setError(`Allow ${source === "camera" ? "camera" : "photo library"} access in Settings to add photos.`);
+        setError("Allow camera access in Settings to add photos.");
       } else if (picked) {
         setNewPhotos((p) => [...p, { ...picked, id: randomUUID() }]);
       }
@@ -100,6 +104,7 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
           latitude: existing ? existing.latitude : (fix?.latitude ?? null),
           longitude: existing ? existing.longitude : (fix?.longitude ?? null),
           accuracyM: existing ? existing.accuracyM : (fix?.accuracyM ?? null),
+          mockedLocation: existing ? existing.mockedLocation === 1 : (fix?.mocked ?? false),
           recordedAt,
           author: existing ? { id: existing.authorId, name: existing.authorName } : { id: user.id, name: user.name },
         },
@@ -234,13 +239,17 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
                 ))}
               </ScrollView>
             )}
-            <View style={styles.row}>
-              <Button title="Take photo" variant="secondary" onPress={() => addPhoto("camera")} disabled={busy} style={{ flex: 1 }} />
-              <Button title="From library" variant="secondary" onPress={() => addPhoto("library")} disabled={busy} style={{ flex: 1 }} />
-            </View>
+            <Button title="Take photo" variant="secondary" onPress={addPhoto} disabled={busy} />
+            <Text style={styles.muted}>Photos must be taken now, with the camera, so clients can trust them.</Text>
           </View>
 
           <Text style={styles.muted}>{locationText(location)}</Text>
+          {existing && (
+            <View style={{ gap: 8 }}>
+              <EvidenceWarnings entry={existing} site={site} />
+              <EvidenceTimes entry={existing} />
+            </View>
+          )}
 
           <Button title="Save entry" onPress={save} disabled={busy || !note.trim()} />
           {existing && <Button title="Delete entry" variant="secondary" onPress={remove} disabled={busy} />}
@@ -310,6 +319,7 @@ function locationText(location: FixResult | "locating" | "kept"): string {
   if (location === "locating") return "Getting location…";
   if (location.status === "ok") {
     const acc = location.fix.accuracyM;
+    if (location.fix.mocked) return "Location recorded, but the phone reports it as faked. Readers will see a warning.";
     return `Location recorded${acc !== null ? ` (±${Math.round(acc)} m)` : ""}`;
   }
   if (location.status === "denied") return "No location: permission denied. The entry saves without it.";

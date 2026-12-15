@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import express, { Router } from "express";
 import { prisma } from "../db.ts";
 import { nextChangeSeq, requireCanEdit, requireMember } from "../lib/access.ts";
@@ -52,13 +53,19 @@ photosRouter.put(
       throw new HttpError(415, "The file isn't a valid JPEG, PNG or WebP image of the type it claims");
     }
 
+    // The same image can't be evidence twice: an old photo, or one from another site,
+    // re-uploaded as new. 422 rather than 409: the phone treats 409 as "entry deleted".
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    const duplicate = () => new HttpError(422, "This exact photo was already uploaded. Take a new photo.");
+    if (await prisma.photo.findUnique({ where: { sha256 }, select: { id: true } })) throw duplicate();
+
     // Bytes first, then the row: a row must never point at a missing file.
     await storage.put(photoId, data, actualType);
     try {
       const photo = await prisma.$transaction(async (tx) => {
         const seq = await nextChangeSeq(tx, entry.projectId);
         const created = await tx.photo.create({
-          data: { id: photoId, entryId, contentType: actualType, sizeBytes: data.length },
+          data: { id: photoId, entryId, contentType: actualType, sizeBytes: data.length, sha256 },
         });
         // Bump the entry's change number (not its version: photos don't conflict
         // with note edits) so other phones fetch the new photo.
@@ -67,9 +74,14 @@ photosRouter.put(
       });
       res.status(201).json({ photo: photoJson(photo) });
     } catch (err) {
-      // A simultaneous retry of the same upload wrote the same bytes and won the
-      // insert; its file must stay. Any other failure leaves an orphan file: remove it.
-      if ((err as { code?: string })?.code !== "P2002") await storage.delete(photoId);
+      // A unique clash is either a simultaneous retry of this same upload (it wrote the
+      // same bytes under this id and won the insert: its file must stay) or the same
+      // image racing in under another id (our file is an orphan, and it's a duplicate).
+      const sameUploadWon =
+        (err as { code?: string })?.code === "P2002" &&
+        (await prisma.photo.findUnique({ where: { id: photoId }, select: { id: true } })) !== null;
+      if (!sameUploadWon) await storage.delete(photoId);
+      if ((err as { code?: string })?.code === "P2002" && !sameUploadWon) throw duplicate();
       throw err;
     }
   },

@@ -2,10 +2,13 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
 import { useUser } from "../../../auth";
+import { EvidenceWarnings } from "../../../evidence";
+import { SitePanel } from "../../../site-panel";
 import { SyncBar } from "../../../sync-bar";
 import { useLocalQuery } from "../../../sync/local";
 import { getProject, listEntries, type EntryView } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
+import { siteOf, type Site } from "../../../sync/types";
 import { Thumb } from "../../../thumb";
 import { Centered, colors } from "../../../ui";
 
@@ -68,6 +71,7 @@ export default function ProjectScreen() {
         ListHeaderComponent={
           <View style={{ gap: 8, marginBottom: 8 }}>
             {project?.address ? <Text style={styles.muted}>{project.address}</Text> : null}
+            {project && <SitePanel project={project} />}
             <SyncBar />
           </View>
         }
@@ -78,6 +82,7 @@ export default function ProjectScreen() {
         renderItem={({ item }) => (
           <EntryCard
             entry={item}
+            site={project ? siteOf(project) : null}
             onPress={
               canEdit(item)
                 ? () => router.push({ pathname: "/project/[id]/entry", params: { id, entryId: item.id } })
@@ -104,7 +109,7 @@ const BADGES = {
   failed: { text: "Not saved to the server: tap for details", color: colors.danger },
 } as const;
 
-function EntryCard({ entry, onPress }: { entry: EntryView; onPress?: () => void }) {
+function EntryCard({ entry, site, onPress }: { entry: EntryView; site: Site | null; onPress?: () => void }) {
   const time = new Date(entry.recordedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const badge = entry.status === "synced" ? null : BADGES[entry.status];
   return (
@@ -126,6 +131,7 @@ function EntryCard({ entry, onPress }: { entry: EntryView; onPress?: () => void 
           ))}
         </ScrollView>
       )}
+      <EvidenceWarnings entry={entry} site={site} />
       {badge && <Text style={[styles.badge, { color: badge.color }]}>{badge.text}</Text>}
     </Pressable>
   );

@@ -18,6 +18,21 @@ const projectSchema = z.object({
   name: z.string().trim().min(1).max(120),
   address: z.string().trim().max(300).optional(),
 });
+// Set by a manager standing on site; null clears it.
+const siteSchema = z
+  .object({
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+    radiusM: z.number().int().min(25).max(5_000),
+  })
+  .nullable();
+const updateSchema = projectSchema.partial().extend({ site: siteSchema.optional() });
+
+type SiteColumns = { siteLatitude: number | null; siteLongitude: number | null; siteRadiusM: number | null };
+const siteJson = (p: SiteColumns) =>
+  p.siteLatitude === null || p.siteLongitude === null || p.siteRadiusM === null
+    ? null
+    : { latitude: p.siteLatitude, longitude: p.siteLongitude, radiusM: p.siteRadiusM };
 const addMemberSchema = z.object({ email: z.string().trim().toLowerCase().pipe(z.email()), role: role.default("SUPERVISOR") });
 const changeRoleSchema = z.object({ role });
 
@@ -34,6 +49,7 @@ projectsRouter.get("/", async (req, res) => {
       id: project.id,
       name: project.name,
       address: project.address,
+      site: siteJson(project),
       role,
       entryCount: project._count.entries,
     })),
@@ -46,7 +62,9 @@ projectsRouter.post("/", async (req, res) => {
   const project = await prisma.project.create({
     data: { ...data, members: { create: { userId: user.id, role: "MANAGER" } } },
   });
-  res.status(201).json({ project: { id: project.id, name: project.name, address: project.address, role: "MANAGER" } });
+  res.status(201).json({
+    project: { id: project.id, name: project.name, address: project.address, site: null, role: "MANAGER" },
+  });
 });
 
 projectsRouter.get("/:projectId", async (req, res) => {
@@ -62,6 +80,7 @@ projectsRouter.get("/:projectId", async (req, res) => {
       id: project.id,
       name: project.name,
       address: project.address,
+      site: siteJson(project),
       role: myRole,
       members: project.members.map((m) => ({ ...m.user, role: m.role })),
     },
@@ -72,9 +91,17 @@ projectsRouter.patch("/:projectId", async (req, res) => {
   const user = currentUser(req);
   const projectId = idParam(req.params.projectId, "Project");
   await requireManager(projectId, user.id);
-  const data = parse(projectSchema.partial(), req.body);
+  const { site, ...fields } = parse(updateSchema, req.body);
+  const data = {
+    ...fields,
+    ...(site !== undefined && {
+      siteLatitude: site?.latitude ?? null,
+      siteLongitude: site?.longitude ?? null,
+      siteRadiusM: site?.radiusM ?? null,
+    }),
+  };
   const project = await prisma.project.update({ where: { id: projectId }, data });
-  res.json({ project: { id: project.id, name: project.name, address: project.address } });
+  res.json({ project: { id: project.id, name: project.name, address: project.address, site: siteJson(project) } });
 });
 
 projectsRouter.delete("/:projectId", async (req, res) => {

@@ -137,6 +137,7 @@ async function pushEntry(db: Db, transport: Transport, item: OutboxItem, entry: 
         latitude: entry.latitude,
         longitude: entry.longitude,
         accuracyM: entry.accuracyM,
+        mockedLocation: entry.mockedLocation === 1,
         recordedAt: entry.recordedAt,
         ...(entry.serverVersion !== null && { baseVersion: entry.serverVersion }),
       },
@@ -164,7 +165,7 @@ async function pushEntry(db: Db, transport: Transport, item: OutboxItem, entry: 
   }
 
   await db.transaction(async (tx) => {
-    await tx.run("UPDATE entries SET serverVersion = ? WHERE id = ?", [saved.version, entry.id]);
+    await tx.run("UPDATE entries SET serverVersion = ?, receivedAt = ? WHERE id = ?", [saved.version, saved.createdAt, entry.id]);
     const now = await tx.first<{ localRev: number }>("SELECT localRev FROM entries WHERE id = ?", [entry.id]);
     // Edited again while this request was in flight: keep the queue item so the newer
     // edit is sent next, on top of the version we just got.

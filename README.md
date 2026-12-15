@@ -93,13 +93,13 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | GET | `/projects` | My projects, with my role and entry count |
 | POST | `/projects` | Create a project (you become its manager) |
 | GET | `/projects/:id` | Project with members |
-| PATCH / DELETE | `/projects/:id` | Rename / delete (managers) |
+| PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers) |
 | POST | `/projects/:id/members` | Add someone by email (managers) |
 | PATCH / DELETE | `/projects/:id/members/:userId` | Change role (managers) / remove (managers, or yourself to leave) |
 | PUT | `/projects/:id/entries/:entryId` | Create or update an entry; send `baseVersion` when updating |
 | DELETE | `/projects/:id/entries/:entryId` | Delete an entry (optional `?baseVersion=`) |
 | GET | `/projects/:id/changes?since=N` | Every entry changed after change number N, including deletions |
-| PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB) |
+| PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB). 422 if the exact image was uploaded before |
 | GET / DELETE | `/photos/:photoId` | Download / delete a photo |
 | GET | `/projects/:id/report?from&to&tz` | PDF progress report for up to 31 days, times in the given time zone |
 

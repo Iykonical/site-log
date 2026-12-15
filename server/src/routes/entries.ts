@@ -21,6 +21,9 @@ const entrySchema = z
     latitude: z.number().min(-90).max(90).nullable().default(null),
     longitude: z.number().min(-180).max(180).nullable().default(null),
     accuracyM: z.number().min(0).max(100_000).nullable().default(null),
+    // The phone's location API said the fix came from a fake-GPS app. Older app
+    // versions don't send it.
+    mockedLocation: z.boolean().default(false),
     // When the entry was written on the phone.
     recordedAt: z.iso.datetime({ offset: true }),
     // The version the phone last saw. Absent when the phone is creating the entry.
@@ -109,6 +112,9 @@ entriesRouter.delete("/entries/:entryId", async (req, res) => {
       where: { id: entryId },
       data: { deletedAt: new Date(), version: { increment: 1 }, seq },
     });
+    // A deleted entry's photos stop counting as used, so "keep mine" after a conflict
+    // can re-upload them on the replacement entry. The deletion itself stays on record.
+    await tx.photo.updateMany({ where: { entryId }, data: { sha256: null } });
   });
 
   res.status(204).end();

@@ -69,10 +69,12 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
     }
     for (const [position, p] of projects.entries()) {
       await tx.run(
-        `INSERT INTO projects (id, name, address, role, position) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, address = excluded.address,
-           role = excluded.role, position = excluded.position`,
-        [p.id, p.name, p.address, p.role, position],
+           role = excluded.role, position = excluded.position, siteLatitude = excluded.siteLatitude,
+           siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM`,
+        [p.id, p.name, p.address, p.role, position, p.site?.latitude ?? null, p.site?.longitude ?? null, p.site?.radiusM ?? null],
       );
     }
   });
@@ -110,6 +112,7 @@ export type Draft = {
   latitude: number | null;
   longitude: number | null;
   accuracyM: number | null;
+  mockedLocation: boolean;
   recordedAt: string;
   author: { id: string; name: string };
 };
@@ -128,8 +131,8 @@ export async function saveEntry(db: Db, draft: Draft, newPhotos: { id: string; l
       );
     } else {
       await tx.run(
-        `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, recordedAt,
-           authorId, authorName, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation,
+           recordedAt, authorId, authorName, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         [
           draft.id,
           draft.projectId,
@@ -138,6 +141,7 @@ export async function saveEntry(db: Db, draft: Draft, newPhotos: { id: string; l
           draft.latitude,
           draft.longitude,
           draft.accuracyM,
+          draft.mockedLocation ? 1 : 0,
           draft.recordedAt,
           draft.author.id,
           draft.author.name,
@@ -201,9 +205,10 @@ export async function keepMine(db: Db, id: string, newId: () => string) {
     }
     const copyId = newId();
     await tx.run(
-      `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, recordedAt,
-         authorId, authorName, status)
-       SELECT ?, projectId, date, note, latitude, longitude, accuracyM, recordedAt, authorId, authorName, 'pending'
+      `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation,
+         recordedAt, authorId, authorName, status)
+       SELECT ?, projectId, date, note, latitude, longitude, accuracyM, mockedLocation, recordedAt,
+         authorId, authorName, 'pending'
        FROM entries WHERE id = ?`,
       [copyId, id],
     );
@@ -339,14 +344,29 @@ export async function removeEntry(tx: Db, id: string) {
 // Copies the server's fields into the local row.
 export async function writeServerFields(tx: Db, e: ServerEntry) {
   await tx.run(
-    `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, recordedAt,
-       authorId, authorName, serverVersion, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+    `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation, recordedAt,
+       receivedAt, authorId, authorName, serverVersion, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
      ON CONFLICT (id) DO UPDATE SET date = excluded.date, note = excluded.note,
        latitude = excluded.latitude, longitude = excluded.longitude, accuracyM = excluded.accuracyM,
-       recordedAt = excluded.recordedAt, authorId = excluded.authorId, authorName = excluded.authorName,
+       mockedLocation = excluded.mockedLocation, recordedAt = excluded.recordedAt,
+       receivedAt = excluded.receivedAt, authorId = excluded.authorId, authorName = excluded.authorName,
        serverVersion = excluded.serverVersion, error = NULL`,
-    [e.id, e.projectId, e.date, e.note, e.latitude, e.longitude, e.accuracyM, e.recordedAt, e.author.id, e.author.name, e.version],
+    [
+      e.id,
+      e.projectId,
+      e.date,
+      e.note,
+      e.latitude,
+      e.longitude,
+      e.accuracyM,
+      e.mockedLocation ? 1 : 0,
+      e.recordedAt,
+      e.createdAt,
+      e.author.id,
+      e.author.name,
+      e.version,
+    ],
   );
 }
 

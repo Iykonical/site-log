@@ -9,16 +9,13 @@ export type PickedPhoto = { uri: string; width: number; height: number };
 // mobile data.
 const MAX_EDGE = 1600;
 
-export async function pickPhoto(source: "camera" | "library"): Promise<PickedPhoto | "denied" | null> {
-  const permission =
-    source === "camera"
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+// Camera only: a photo from the gallery could be old, or from another site, so entries
+// accept only photos taken now. (The server also rejects any exact image used before.)
+export async function takePhoto(): Promise<PickedPhoto | "denied" | null> {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
   if (!permission.granted) return "denied";
 
-  const options: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 1 };
-  const result =
-    source === "camera" ? await ImagePicker.launchCameraAsync(options) : await ImagePicker.launchImageLibraryAsync(options);
+  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 });
   if (result.canceled || !result.assets[0]) return null;
 
   const asset = result.assets[0];
@@ -33,7 +30,9 @@ export async function pickPhoto(source: "camera" | "library"): Promise<PickedPho
   return { uri: saved.uri, width: saved.width, height: saved.height };
 }
 
-export type Fix = { latitude: number; longitude: number; accuracyM: number | null };
+// mocked: the phone says the position came from a fake-GPS app or a simulator
+// (expo-location's LocationObject.mocked; Android and iOS).
+export type Fix = { latitude: number; longitude: number; accuracyM: number | null; mocked: boolean };
 export type FixResult = { status: "ok"; fix: Fix } | { status: "denied" } | { status: "unavailable" };
 
 // The phone's position for an entry. Indoors or with GPS off this can be slow or fail,
@@ -47,7 +46,7 @@ export async function getLocation(): Promise<FixResult> {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 15_000)),
     ]);
     const { latitude, longitude, accuracy } = position.coords;
-    return { status: "ok", fix: { latitude, longitude, accuracyM: accuracy } };
+    return { status: "ok", fix: { latitude, longitude, accuracyM: accuracy, mocked: position.mocked === true } };
   } catch {
     return { status: "unavailable" };
   }

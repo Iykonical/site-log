@@ -23,13 +23,11 @@ export function createLock() {
   };
 }
 
-const SCHEMA_VERSION = 1;
-
-export async function migrate(db: Db): Promise<void> {
-  const row = await db.first<{ user_version: number }>("PRAGMA user_version");
-  if ((row?.user_version ?? 0) >= SCHEMA_VERSION) return;
-  // Schema and version change in one transaction: a failed migration leaves neither.
-  await db.transaction((tx) => tx.exec(`
+// Each step upgrades the database by one version. Phones already installed run only
+// the steps after their current version; a fresh install runs them all.
+const MIGRATIONS: string[] = [
+  // 1: the original schema
+  `
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -76,7 +74,23 @@ export async function migrate(db: Db): Promise<void> {
       projectId TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       lastError TEXT
-    );
-    PRAGMA user_version = ${SCHEMA_VERSION};
-  `));
+    );`,
+  // 2: evidence checks. The site location comes from the server; receivedAt is when
+  // the server first got the entry (NULL until it has).
+  `
+    ALTER TABLE projects ADD COLUMN siteLatitude REAL;
+    ALTER TABLE projects ADD COLUMN siteLongitude REAL;
+    ALTER TABLE projects ADD COLUMN siteRadiusM INTEGER;
+    ALTER TABLE entries ADD COLUMN mockedLocation INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE entries ADD COLUMN receivedAt TEXT;`,
+];
+
+// `target` is for tests that need a phone stuck on an older version.
+export async function migrate(db: Db, target = MIGRATIONS.length): Promise<void> {
+  const row = await db.first<{ user_version: number }>("PRAGMA user_version");
+  const current = row?.user_version ?? 0;
+  for (let version = current + 1; version <= target; version++) {
+    // Each step and its version number change in one transaction: a failed step leaves neither.
+    await db.transaction((tx) => tx.exec(`${MIGRATIONS[version - 1]}\n    PRAGMA user_version = ${version};`));
+  }
 }

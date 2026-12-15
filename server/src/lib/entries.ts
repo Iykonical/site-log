@@ -9,6 +9,7 @@ export const entrySelect = {
   latitude: true,
   longitude: true,
   accuracyM: true,
+  mockedLocation: true,
   recordedAt: true,
   version: true,
   seq: true,

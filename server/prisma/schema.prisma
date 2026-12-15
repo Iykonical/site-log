@@ -37,6 +37,11 @@ model Project {
   id        String          @id @default(uuid()) @db.Uuid
   name      String
   address   String          @default("")
+  // The site's location, set by a manager standing on site. Entries logged farther
+  // away than siteRadiusM (allowing for GPS accuracy) are flagged to readers.
+  siteLatitude  Float?
+  siteLongitude Float?
+  siteRadiusM   Int?
   createdAt DateTime        @default(now())
   // Counter for the change feed. Every entry change locks this row and takes the next
   // number, so within a project, changes are numbered in the order they commit.
@@ -77,6 +82,8 @@ model Entry {
   latitude   Float?
   longitude  Float?
   accuracyM  Float?
+  // The phone reported the location as coming from a fake-GPS app or simulator.
+  mockedLocation Boolean @default(false)
   // When it was written on the phone, which can be long before it reaches the server.
   recordedAt DateTime
   // Bumped on every change; a save based on an older version is a conflict.
@@ -100,6 +107,9 @@ model Photo {
   entry       Entry     @relation(fields: [entryId], references: [id], onDelete: Cascade)
   contentType String
   sizeBytes   Int
+  // SHA-256 of the image bytes. Unique: the same image can't be used twice, on this
+  // site or another. NULL only for photos uploaded before fingerprints existed.
+  sha256      String?   @unique
   createdAt   DateTime  @default(now())
 
   @@index([entryId])

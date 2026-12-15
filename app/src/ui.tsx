@@ -24,6 +24,8 @@ export const colors = {
   dangerBg: "#FDECEC",
   info: "#155EEF",
   infoBg: "#EAF1FF",
+  warn: "#B54708",
+  warnBg: "#FFF4E5",
 };
 
 export function Button({

@@ -14,7 +14,14 @@ describe("projects", () => {
     const res = await ada.get("/api/projects");
     expect(res.status).toBe(200);
     expect(res.body.projects).toEqual([
-      { id: projectId, name: "Riverside Apartments", address: "12 KN 5 Rd, Kigali", role: "MANAGER", entryCount: 1 },
+      {
+        id: projectId,
+        name: "Riverside Apartments",
+        address: "12 KN 5 Rd, Kigali",
+        site: null,
+        role: "MANAGER",
+        entryCount: 1,
+      },
     ]);
   });
 

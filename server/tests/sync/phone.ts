@@ -88,6 +88,7 @@ export async function phone(user: TestUser) {
         latitude: -1.9441,
         longitude: 30.0619,
         accuracyM: 10,
+        mockedLocation: false,
         recordedAt: new Date().toISOString(),
         author: { id: user.user.id, name: user.user.name },
         ...overrides,
