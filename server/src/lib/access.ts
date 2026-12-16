@@ -2,7 +2,7 @@ import type { Prisma } from "../../generated/prisma/client.ts";
 import { prisma } from "../db.ts";
 import { HttpError } from "./http-error.ts";
 
-export type Role = "MANAGER" | "SUPERVISOR";
+export type Role = "MANAGER" | "SUPERVISOR" | "CLIENT";
 
 // Returns the user's role in the project. Non-members get the same 404 as a
 // project that doesn't exist, so ids can't be probed.
@@ -19,8 +19,16 @@ export async function requireManager(projectId: string, userId: string): Promise
   if (role !== "MANAGER") throw new HttpError(403, "Only project managers can do that");
 }
 
+const readOnly = () => new HttpError(403, "Clients can view this project but not change it");
+
+// Managers and supervisors log entries; clients only read.
+export function requireCanLog(role: Role): void {
+  if (role === "CLIENT") throw readOnly();
+}
+
 // Supervisors edit their own entries; managers can edit any entry in the project.
 export function requireCanEdit(role: Role, authorId: string, userId: string): void {
+  if (role === "CLIENT") throw readOnly();
   if (role !== "MANAGER" && authorId !== userId) {
     throw new HttpError(403, "You can only change your own entries");
   }

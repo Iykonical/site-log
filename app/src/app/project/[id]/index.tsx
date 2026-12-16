@@ -1,8 +1,17 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  SectionList,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
+import { InviteClient } from "../../../invite-client";
 import { SitePanel } from "../../../site-panel";
 import { SyncBar } from "../../../sync-bar";
 import { useLocalQuery } from "../../../sync/local";
@@ -22,20 +31,29 @@ export default function ProjectScreen() {
   // Group entries by site day, newest day first (the query already sorts them).
   const sections = useMemo(() => {
     const byDate = new Map<string, EntryView[]>();
-    for (const e of entries ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
-    return [...byDate].map(([date, data]) => ({ title: formatDay(date), data }));
+    for (const e of entries ?? [])
+      byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
+    return [...byDate].map(([date, data]) => ({
+      title: formatDay(date),
+      data,
+    }));
   }, [entries]);
 
   if (project === null) {
     // Removed from the project, or it was deleted, since this screen opened.
     return (
       <Centered>
-        <Text style={styles.empty}>{"This project isn't available any more."}</Text>
+        <Text style={styles.empty}>
+          {"This project isn't available any more."}
+        </Text>
       </Centered>
     );
   }
 
-  const canEdit = (e: EntryView) => project?.role === "MANAGER" || e.authorId === user.id;
+  const isClient = project?.role === "CLIENT";
+  // Clients read only; the server refuses their changes too.
+  const canEdit = (e: EntryView) =>
+    !isClient && (project?.role === "MANAGER" || e.authorId === user.id);
 
   return (
     <View style={{ flex: 1 }}>
@@ -44,7 +62,12 @@ export default function ProjectScreen() {
           title: project?.name ?? "",
           headerRight: () => (
             <Pressable
-              onPress={() => router.push({ pathname: "/project/[id]/report", params: { id } })}
+              onPress={() =>
+                router.push({
+                  pathname: "/project/[id]/report",
+                  params: { id },
+                })
+              }
               accessibilityRole="button"
               hitSlop={8}
             >
@@ -70,69 +93,117 @@ export default function ProjectScreen() {
         }
         ListHeaderComponent={
           <View style={{ gap: 8, marginBottom: 8 }}>
-            {project?.address ? <Text style={styles.muted}>{project.address}</Text> : null}
+            {project?.address ? (
+              <Text style={styles.muted}>{project.address}</Text>
+            ) : null}
             {project && <SitePanel project={project} />}
+            {project && <InviteClient project={project} />}
             <SyncBar />
           </View>
         }
         ListEmptyComponent={
-          entries ? <Text style={styles.empty}>{"No entries yet. Log today's progress with the button below."}</Text> : undefined
+          entries ? (
+            <Text style={styles.empty}>
+              {isClient
+                ? "No entries yet."
+                : "No entries yet. Log today's progress with the button below."}
+            </Text>
+          ) : undefined
         }
-        renderSectionHeader={({ section }) => <Text style={styles.day}>{section.title}</Text>}
+        renderSectionHeader={({ section }) => (
+          <Text style={styles.day}>{section.title}</Text>
+        )}
         renderItem={({ item }) => (
           <EntryCard
             entry={item}
             site={project ? siteOf(project) : null}
             onPress={
               canEdit(item)
-                ? () => router.push({ pathname: "/project/[id]/entry", params: { id, entryId: item.id } })
+                ? () =>
+                    router.push({
+                      pathname: "/project/[id]/entry",
+                      params: { id, entryId: item.id },
+                    })
                 : undefined
             }
           />
         )}
       />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="New entry"
-        style={({ pressed }) => [styles.fab, pressed && { opacity: 0.85 }]}
-        onPress={() => router.push({ pathname: "/project/[id]/entry", params: { id } })}
-      >
-        <Text style={styles.fabText}>+ New entry</Text>
-      </Pressable>
+      {!isClient && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New entry"
+          style={({ pressed }) => [styles.fab, pressed && { opacity: 0.85 }]}
+          onPress={() =>
+            router.push({ pathname: "/project/[id]/entry", params: { id } })
+          }
+        >
+          <Text style={styles.fabText}>+ New entry</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
 
 const BADGES = {
   pending: { text: "Waiting to upload", color: colors.muted },
-  conflict: { text: "Changed on another device: tap to choose", color: colors.danger },
-  failed: { text: "Not saved to the server: tap for details", color: colors.danger },
+  conflict: {
+    text: "Changed on another device: tap to choose",
+    color: colors.danger,
+  },
+  failed: {
+    text: "Not saved to the server: tap for details",
+    color: colors.danger,
+  },
 } as const;
 
-function EntryCard({ entry, site, onPress }: { entry: EntryView; site: Site | null; onPress?: () => void }) {
-  const time = new Date(entry.recordedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function EntryCard({
+  entry,
+  site,
+  onPress,
+}: {
+  entry: EntryView;
+  site: Site | null;
+  onPress?: () => void;
+}) {
+  const time = new Date(entry.recordedAt).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
   const badge = entry.status === "synced" ? null : BADGES[entry.status];
   return (
     <Pressable
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? "button" : undefined}
-      style={({ pressed }) => [styles.card, badge?.color === colors.danger && styles.cardAlert, pressed && { opacity: 0.85 }]}
+      style={({ pressed }) => [
+        styles.card,
+        badge?.color === colors.danger && styles.cardAlert,
+        pressed && { opacity: 0.85 },
+      ]}
     >
       <Text style={styles.meta}>
         {entry.authorName} · {time}
-        {entry.latitude !== null ? ` · Location${entry.accuracyM !== null ? ` ±${Math.round(entry.accuracyM)} m` : ""}` : ""}
+        {entry.latitude !== null
+          ? ` · Location${entry.accuracyM !== null ? ` ±${Math.round(entry.accuracyM)} m` : ""}`
+          : ""}
       </Text>
       <Text style={styles.note}>{entry.note}</Text>
       {entry.photos.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8 }}
+        >
           {entry.photos.map((p) => (
             <Thumb key={p.id} photo={p} />
           ))}
         </ScrollView>
       )}
       <EvidenceWarnings entry={entry} site={site} />
-      {badge && <Text style={[styles.badge, { color: badge.color }]}>{badge.text}</Text>}
+      {badge && (
+        <Text style={[styles.badge, { color: badge.color }]}>{badge.text}</Text>
+      )}
     </Pressable>
   );
 }
@@ -149,12 +220,43 @@ function formatDay(date: string): string {
 }
 
 const styles = StyleSheet.create({
-  list: { padding: 16, paddingBottom: 112, gap: 12, width: "100%", maxWidth: 720, alignSelf: "center" },
+  list: {
+    padding: 16,
+    paddingBottom: 112,
+    gap: 12,
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+  },
   muted: { color: colors.muted },
-  headerLink: { color: colors.accent, fontWeight: "600", fontSize: 16, paddingHorizontal: 8 },
-  empty: { color: colors.muted, textAlign: "center", marginTop: 32, paddingHorizontal: 24 },
-  day: { fontSize: 13, fontWeight: "700", color: colors.muted, textTransform: "uppercase", marginTop: 12, marginBottom: 4 },
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  headerLink: {
+    color: colors.accent,
+    fontWeight: "600",
+    fontSize: 16,
+    paddingHorizontal: 8,
+  },
+  empty: {
+    color: colors.muted,
+    textAlign: "center",
+    marginTop: 32,
+    paddingHorizontal: 24,
+  },
+  day: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.muted,
+    textTransform: "uppercase",
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: 8,
+  },
   cardAlert: { borderColor: colors.danger },
   meta: { fontSize: 13, color: colors.muted },
   note: { fontSize: 16, color: colors.text, lineHeight: 22 },

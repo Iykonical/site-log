@@ -8,14 +8,18 @@ datasource db {
 }
 
 model User {
-  id           String          @id @default(uuid()) @db.Uuid
-  email        String          @unique
-  name         String
-  passwordHash String
-  createdAt    DateTime        @default(now())
-  memberships  ProjectMember[]
-  sessions     Session[]
-  entries      Entry[]
+  id             String          @id @default(uuid()) @db.Uuid
+  email          String          @unique
+  name           String
+  passwordHash   String
+  createdAt      DateTime        @default(now())
+  memberships    ProjectMember[]
+  sessions       Session[]
+  entries        Entry[]         @relation("EntryAuthor")
+  deletedEntries Entry[]         @relation("EntryDeletedBy")
+  entryEdits     EntryVersion[]
+  invitesSent    Invite[]        @relation("InviteCreatedBy")
+  invitesUsed    Invite[]        @relation("InviteUsedBy")
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -34,25 +38,27 @@ model Session {
 }
 
 model Project {
-  id        String          @id @default(uuid()) @db.Uuid
-  name      String
-  address   String          @default("")
+  id            String          @id @default(uuid()) @db.Uuid
+  name          String
+  address       String          @default("")
   // The site's location, set by a manager standing on site. Entries logged farther
   // away than siteRadiusM (allowing for GPS accuracy) are flagged to readers.
   siteLatitude  Float?
   siteLongitude Float?
   siteRadiusM   Int?
-  createdAt DateTime        @default(now())
+  createdAt     DateTime        @default(now())
   // Counter for the change feed. Every entry change locks this row and takes the next
   // number, so within a project, changes are numbered in the order they commit.
-  changeSeq Int             @default(0)
-  members   ProjectMember[]
-  entries   Entry[]
+  changeSeq     Int             @default(0)
+  members       ProjectMember[]
+  invites       Invite[]
+  entries       Entry[]
 }
 
 enum ProjectRole {
-  MANAGER    // edits the project, adds and removes people, edits anyone's entries
+  MANAGER // edits the project, adds and removes people, edits anyone's entries
   SUPERVISOR // logs entries and edits their own
+  CLIENT // the firm's customer: reads the project, its entries and history; changes nothing
 }
 
 model ProjectMember {
@@ -70,47 +76,87 @@ model ProjectMember {
 // A daily log entry. The id is generated on the phone, so an entry made offline
 // keeps the same id when it syncs, and a retried upload can't create a duplicate.
 model Entry {
-  id         String    @id @db.Uuid
-  projectId  String    @db.Uuid
-  authorId   String    @db.Uuid
-  project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  author     User      @relation(fields: [authorId], references: [id])
+  id             String         @id @db.Uuid
+  projectId      String         @db.Uuid
+  authorId       String         @db.Uuid
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author         User           @relation("EntryAuthor", fields: [authorId], references: [id])
   // The site day this entry is about (no time zone ambiguity).
-  date       DateTime  @db.Date
-  note       String
+  date           DateTime       @db.Date
+  note           String
   // Where the entry was made, if the phone could get a fix.
-  latitude   Float?
-  longitude  Float?
-  accuracyM  Float?
+  latitude       Float?
+  longitude      Float?
+  accuracyM      Float?
   // The phone reported the location as coming from a fake-GPS app or simulator.
-  mockedLocation Boolean @default(false)
+  mockedLocation Boolean        @default(false)
   // When it was written on the phone, which can be long before it reaches the server.
-  recordedAt DateTime
+  recordedAt     DateTime
   // Bumped on every change; a save based on an older version is a conflict.
-  version    Int       @default(1)
+  version        Int            @default(1)
   // Soft delete, so other phones learn about deletions through the change feed.
-  deletedAt  DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  deletedAt      DateTime?
+  // Who deleted it. Deleted entries stay readable to everyone on the project.
+  deletedById    String?        @db.Uuid
+  deletedBy      User?          @relation("EntryDeletedBy", fields: [deletedById], references: [id])
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
   // The project's changeSeq at this entry's last change (including photo uploads).
   // Phones sync with "give me everything after seq N".
-  seq        Int
-  photos     Photo[]
+  seq            Int
+  photos         Photo[]
+  versions       EntryVersion[]
 
   @@unique([projectId, seq])
 }
 
 model Photo {
   // Also generated on the phone, for the same reason as Entry.id.
-  id          String    @id @db.Uuid
-  entryId     String    @db.Uuid
-  entry       Entry     @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  id          String   @id @db.Uuid
+  entryId     String   @db.Uuid
+  entry       Entry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
   contentType String
   sizeBytes   Int
   // SHA-256 of the image bytes. Unique: the same image can't be used twice, on this
   // site or another. NULL only for photos uploaded before fingerprints existed.
-  sha256      String?   @unique
-  createdAt   DateTime  @default(now())
+  sha256      String?  @unique
+  createdAt   DateTime @default(now())
 
   @@index([entryId])
+}
+
+// What an entry said before each edit. Written in the same transaction as the edit and
+// never changed, so readers can see every earlier version.
+model EntryVersion {
+  id           String   @id @default(uuid()) @db.Uuid
+  entryId      String   @db.Uuid
+  entry        Entry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  version      Int // the version number this content had
+  date         DateTime @db.Date
+  note         String
+  // Who replaced this content with the next version, and when.
+  replacedById String   @db.Uuid
+  replacedBy   User     @relation(fields: [replacedById], references: [id])
+  replacedAt   DateTime @default(now())
+
+  @@unique([entryId, version])
+}
+
+// A one-time link a manager shares (e.g. on WhatsApp) to give a client read-only access.
+// Only the token's SHA-256 is stored, like refresh tokens.
+model Invite {
+  id          String      @id @default(uuid()) @db.Uuid
+  tokenHash   String      @unique
+  projectId   String      @db.Uuid
+  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role        ProjectRole @default(CLIENT)
+  createdById String      @db.Uuid
+  createdBy   User        @relation("InviteCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime    @default(now())
+  expiresAt   DateTime
+  usedAt      DateTime?
+  usedById    String?     @db.Uuid
+  usedBy      User?       @relation("InviteUsedBy", fields: [usedById], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
 }

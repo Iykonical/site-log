@@ -1,5 +1,5 @@
 // Server shapes (see server/README.md) and local rows.
-export type Role = "MANAGER" | "SUPERVISOR";
+export type Role = "MANAGER" | "SUPERVISOR" | "CLIENT"; // clients only read
 export type Site = { latitude: number; longitude: number; radiusM: number };
 export type ServerProject = { id: string; name: string; address: string; site: Site | null; role: Role };
 

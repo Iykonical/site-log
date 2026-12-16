@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.ts";
 import { prisma } from "../db.ts";
 import { requireManager, requireMember } from "../lib/access.ts";
+import { hashRefreshToken, newRefreshToken } from "../lib/auth.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
 import { storage } from "../lib/storage.ts";
@@ -13,7 +14,8 @@ import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 
-const role = z.enum(["MANAGER", "SUPERVISOR"]);
+const role = z.enum(["MANAGER", "SUPERVISOR", "CLIENT"]);
+const INVITE_DAYS = 7;
 const projectSchema = z.object({
   name: z.string().trim().min(1).max(120),
   address: z.string().trim().max(300).optional(),
@@ -82,7 +84,11 @@ projectsRouter.get("/:projectId", async (req, res) => {
       address: project.address,
       site: siteJson(project),
       role: myRole,
-      members: project.members.map((m) => ({ ...m.user, role: m.role })),
+      // Clients see who works on the project, but not other clients or anyone's email.
+      members:
+        myRole === "CLIENT"
+          ? project.members.filter((m) => m.role !== "CLIENT").map((m) => ({ id: m.user.id, name: m.user.name, role: m.role }))
+          : project.members.map((m) => ({ ...m.user, role: m.role })),
     },
   });
 });
@@ -190,4 +196,21 @@ projectsRouter.delete("/:projectId/members/:userId", async (req, res) => {
     true,
   );
   res.status(204).end();
+});
+
+// A one-time link a manager shares (e.g. on WhatsApp) so a client can follow the
+// project. The token is returned once and only its hash is stored. The app turns
+// `path` into a full link on the API's own address.
+projectsRouter.post("/:projectId/invites", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, user.id);
+
+  const token = newRefreshToken(); // 256 random bits, base64url
+  const expiresAt = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000);
+  await prisma.invite.create({
+    data: { tokenHash: hashRefreshToken(token), projectId, role: "CLIENT", createdById: user.id, expiresAt },
+  });
+  // The token goes after "#": browsers don't send that part to servers or in Referer headers.
+  res.status(201).json({ invite: { path: `/portal/#invite=${token}`, expiresAt } });
 });

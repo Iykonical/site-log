@@ -2,14 +2,18 @@ import cors from "cors";
 import express from "express";
 import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
+import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
 import { HttpError } from "./lib/http-error.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { authRouter } from "./routes/auth.ts";
 import { entriesRouter } from "./routes/entries.ts";
+import { invitesRouter } from "./routes/invites.ts";
 import { reportRouter } from "./routes/report.ts";
 import { photosRouter } from "./routes/photos.ts";
 import { projectsRouter } from "./routes/projects.ts";
+
+const PORTAL_DIR = fileURLToPath(new URL("../public/portal", import.meta.url));
 
 type AppOptions = {
   // Limit auth attempts per IP. Off in most tests, which sign up many users from one IP.
@@ -40,6 +44,10 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
         message: { error: message },
       });
     app.use("/api/auth/login", limiter(15, 10, "Too many login attempts. Try again in 15 minutes.", true));
+    app.use("/api/auth/web/login", limiter(15, 10, "Too many login attempts. Try again in 15 minutes.", true));
+    app.use("/api/auth/web/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
+    // Covers looking up invite tokens too, so they can't be guessed at speed (they're 256-bit anyway).
+    app.use("/api/invites", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
     app.use("/api/auth/signup", limiter(60, 5, "Too many accounts created from this network. Try again later."));
     app.use("/api/auth/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
   }
@@ -48,10 +56,21 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     res.json({ ok: true });
   });
   app.use("/api/auth", authRouter);
+  app.use("/api/invites", invitesRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);
   app.use("/api", photosRouter);
+
+  // The client web page: plain HTML, CSS and JS from public/portal, same origin as the API.
+  // Photos are fetched with the access token and shown as blob: URLs, hence img-src blob:.
+  app.use(
+    "/portal",
+    helmet.contentSecurityPolicy({
+      directives: { "img-src": ["'self'", "blob:"], "frame-ancestors": ["'none'"] },
+    }),
+    express.static(PORTAL_DIR, { index: "index.html", maxAge: "5m" }),
+  );
 
   app.use(() => {
     throw new HttpError(404, "Not found");

@@ -102,7 +102,7 @@ function ProjectRow({ project }: { project: ProjectItem }) {
       {project.address ? <Text style={styles.muted}>{project.address}</Text> : null}
       <Text style={styles.meta}>
         {project.entryCount} {project.entryCount === 1 ? "entry" : "entries"} ·{" "}
-        {project.role === "MANAGER" ? "Manager" : "Supervisor"}
+        {ROLE_LABELS[project.role]}
         {project.pendingCount > 0 ? ` · ${project.pendingCount} waiting to upload` : ""}
       </Text>
     </Pressable>
@@ -155,3 +155,5 @@ const styles = StyleSheet.create({
   empty: { color: colors.muted, textAlign: "center", marginTop: 32, paddingHorizontal: 24 },
   row: { flexDirection: "row", gap: 12 },
 });
+
+const ROLE_LABELS = { MANAGER: "Manager", SUPERVISOR: "Supervisor", CLIENT: "Client (view only)" } as const;

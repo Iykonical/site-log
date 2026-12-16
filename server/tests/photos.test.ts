@@ -98,18 +98,6 @@ describe("photos", () => {
     expect((await upload(eve, entry.id, randomUUID(), fakeJpeg())).status).toBe(404);
     expect((await bob.get(`/api/photos/${photoId}`)).status).toBe(200);
     expect((await upload(bob, entry.id, randomUUID(), fakeJpeg())).status).toBe(403);
-    expect((await bob.del(`/api/photos/${photoId}`)).status).toBe(403);
-  });
-
-  it("deletes the file with the photo, and repeat deletes succeed", async () => {
-    const { ada, entry } = await setup();
-    const photoId = randomUUID();
-    await upload(ada, entry.id, photoId, fakeJpeg());
-    expect(existsSync(fileFor(photoId))).toBe(true);
-
-    expect((await ada.del(`/api/photos/${photoId}`)).status).toBe(204);
-    expect(existsSync(fileFor(photoId))).toBe(false);
-    expect((await ada.del(`/api/photos/${photoId}`)).status).toBe(204);
   });
 
   it("deletes a project's photo files with the project", async () => {

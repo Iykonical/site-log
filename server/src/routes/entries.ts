@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db.ts";
-import { nextChangeSeq, requireCanEdit, requireMember } from "../lib/access.ts";
+import { nextChangeSeq, requireCanEdit, requireCanLog, requireMember } from "../lib/access.ts";
 import { entrySelect, toEntryJson } from "../lib/entries.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
@@ -51,6 +51,7 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
   const projectId = projectIdOf(req.params);
   const entryId = idParam(req.params.entryId, "Entry");
   const role = await requireMember(projectId, user.id);
+  requireCanLog(role);
   const { baseVersion, ...fields } = parse(entrySchema, req.body);
   const data = { ...fields, date: new Date(fields.date), recordedAt: new Date(fields.recordedAt) };
 
@@ -78,9 +79,18 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
     const base = baseVersion ?? (existing.authorId === user.id && existing.version === 1 ? 1 : undefined);
     if (base !== existing.version) throw conflict(current);
 
+    // An edit changes only the site day and the note. Where and when the entry was
+    // logged, and whether the GPS was simulated, are evidence: they stay as first sent.
+    const changed = existing.note !== data.note || existing.date.getTime() !== data.date.getTime();
+    if (changed) {
+      // Keep what it said before, so readers can see every version.
+      await tx.entryVersion.create({
+        data: { entryId, version: existing.version, date: existing.date, note: existing.note, replacedById: user.id },
+      });
+    }
     const entry = await tx.entry.update({
       where: { id: entryId },
-      data: { ...data, version: { increment: 1 }, seq },
+      data: { date: data.date, note: data.note, version: { increment: 1 }, seq },
       select: entrySelect,
     });
     return { status: 200, entry };
@@ -110,7 +120,7 @@ entriesRouter.delete("/entries/:entryId", async (req, res) => {
 
     await tx.entry.update({
       where: { id: entryId },
-      data: { deletedAt: new Date(), version: { increment: 1 }, seq },
+      data: { deletedAt: new Date(), deletedById: user.id, version: { increment: 1 }, seq },
     });
     // A deleted entry's photos stop counting as used, so "keep mine" after a conflict
     // can re-upload them on the replacement entry. The deletion itself stays on record.
@@ -140,4 +150,22 @@ entriesRouter.get("/changes", async (req, res) => {
     cursor: page.at(-1)?.seq ?? since,
     hasMore: rows.length > limit,
   });
+});
+
+// Earlier versions of an entry, oldest first. Everyone on the project can read them,
+// clients included: that's what makes an edit visible.
+entriesRouter.get("/entries/:entryId/history", async (req, res) => {
+  const user = currentUser(req);
+  const projectId = projectIdOf(req.params);
+  const entryId = idParam(req.params.entryId, "Entry");
+  await requireMember(projectId, user.id);
+  const entry = await prisma.entry.findUnique({ where: { id: entryId }, select: { projectId: true } });
+  if (!entry || entry.projectId !== projectId) throw new HttpError(404, "Entry not found");
+
+  const versions = await prisma.entryVersion.findMany({
+    where: { entryId },
+    orderBy: { version: "asc" },
+    select: { version: true, date: true, note: true, replacedAt: true, replacedBy: { select: { id: true, name: true } } },
+  });
+  res.json({ versions: versions.map((v) => ({ ...v, date: v.date.toISOString().slice(0, 10) })) });
 });

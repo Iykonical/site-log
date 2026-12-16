@@ -107,24 +107,5 @@ photosRouter.get("/photos/:photoId", async (req, res) => {
   file.stream.pipe(res);
 });
 
-photosRouter.delete("/photos/:photoId", async (req, res) => {
-  const user = currentUser(req);
-  const photoId = idParam(req.params.photoId, "Photo");
-  const photo = await prisma.photo.findUnique({ where: { id: photoId }, include: { entry: true } });
-  if (!photo) {
-    res.status(204).end(); // already gone: retries are safe
-    return;
-  }
-  const role = await requireMember(photo.entry.projectId, user.id).catch(() => {
-    throw new HttpError(404, "Photo not found");
-  });
-  requireCanEdit(role, photo.entry.authorId, user.id);
-
-  await prisma.$transaction(async (tx) => {
-    const seq = await nextChangeSeq(tx, photo.entry.projectId);
-    await tx.photo.delete({ where: { id: photoId } });
-    await tx.entry.update({ where: { id: photo.entryId }, data: { seq } });
-  });
-  await storage.delete(photoId).catch((err) => console.error("photo cleanup", err));
-  res.status(204).end();
-});
+// There is deliberately no endpoint to delete a single photo: evidence doesn't vanish.
+// Photos go only with their entry, and that deletion is recorded and shown to readers.

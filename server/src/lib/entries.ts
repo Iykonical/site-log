@@ -17,6 +17,9 @@ export const entrySelect = {
   createdAt: true,
   updatedAt: true,
   author: { select: { id: true, name: true } },
+  deletedBy: { select: { id: true, name: true } },
+  // How many times the note or date was edited; earlier versions are at /history.
+  _count: { select: { versions: true } },
   photos: { select: { id: true, contentType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
 } satisfies Prisma.EntrySelect;
 
@@ -24,5 +27,6 @@ type SelectedEntry = Prisma.EntryGetPayload<{ select: typeof entrySelect }>;
 
 // The site day goes out as "YYYY-MM-DD", the same form it comes in.
 export function toEntryJson(entry: SelectedEntry) {
-  return { ...entry, date: entry.date.toISOString().slice(0, 10) };
+  const { _count, ...rest } = entry;
+  return { ...rest, date: entry.date.toISOString().slice(0, 10), editCount: _count.versions };
 }

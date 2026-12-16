@@ -18,12 +18,14 @@ An offline-first app for logging daily progress on construction sites. Superviso
 ## Features
 
 - Sign up and log in; the session survives app restarts and refreshes itself
-- Projects with managers and supervisors
+- Projects with managers, supervisors and read-only clients
 - A timeline of each site's entries, grouped by day
-- New entries with a note, photos from the camera or library, and the phone's GPS position
+- New entries with a note, camera photos (no gallery uploads), and the phone's GPS position
 - Photos are shrunk to 1600 px JPEGs on the phone before upload (a 12 MP photo goes from several MB to a few hundred KB)
 - **Works with no signal.** Entries, edits, deletions and photos save on the phone instantly and upload in the background when there's a connection. The app opens and shows every project offline.
-- Edit and delete entries (managers: any entry; supervisors: their own)
+- Edit and delete entries (managers: any entry; supervisors: their own). Every earlier version is kept, and deleted entries stay visible as deleted
+- **Evidence checks clients can see:** entries logged outside the site's radius, a simulated (fake) GPS location, or no location are flagged; each entry shows both the phone's time and the time the server received it; the exact same photo can't be uploaded twice
+- **Client web page** (`/portal`): a manager shares a one-time invite link (e.g. on WhatsApp); the client sees the timeline, photos, warnings, edit history and PDF reports in a browser, with no app to install
 - When the same entry was changed on two devices, the app shows both versions and you choose
 - A status line on every screen says whether everything has reached the server
 - **PDF progress reports** for any period up to 31 days: every entry and photo, grouped by day, shared from the phone by email, WhatsApp or Files
@@ -89,18 +91,22 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | POST | `/auth/login` | Log in → same as signup |
 | POST | `/auth/refresh` | `{ refreshToken }` → a new token pair (each refresh token works once) |
 | POST | `/auth/logout` | `{ refreshToken }` → revokes it |
+| POST | `/auth/web/login`, `/auth/web/refresh`, `/auth/web/logout` | The same for the client web page: the refresh token is an httpOnly, SameSite=Strict cookie |
 | GET | `/auth/me` | Current user |
 | GET | `/projects` | My projects, with my role and entry count |
 | POST | `/projects` | Create a project (you become its manager) |
 | GET | `/projects/:id` | Project with members |
 | PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers) |
 | POST | `/projects/:id/members` | Add someone by email (managers) |
+| POST | `/projects/:id/invites` | One-time client invite link, valid 7 days (managers) |
+| GET / POST | `/invites/:token`, `/invites/:token/accept` | What the invite is for / accept it with a new or existing account (becomes a read-only client) |
 | PATCH / DELETE | `/projects/:id/members/:userId` | Change role (managers) / remove (managers, or yourself to leave) |
 | PUT | `/projects/:id/entries/:entryId` | Create or update an entry; send `baseVersion` when updating |
-| DELETE | `/projects/:id/entries/:entryId` | Delete an entry (optional `?baseVersion=`) |
+| DELETE | `/projects/:id/entries/:entryId` | Delete an entry (optional `?baseVersion=`). It stays visible to readers as deleted, with who deleted it |
+| GET | `/projects/:id/entries/:entryId/history` | Earlier versions of an edited entry |
 | GET | `/projects/:id/changes?since=N` | Every entry changed after change number N, including deletions |
 | PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB). 422 if the exact image was uploaded before |
-| GET / DELETE | `/photos/:photoId` | Download / delete a photo |
+| GET | `/photos/:photoId` | Download a photo. Single photos can't be deleted; they go only with their entry |
 | GET | `/projects/:id/report?from&to&tz` | PDF progress report for up to 31 days, times in the given time zone |
 
 **Roles:** managers edit the project, its members and any entry. Supervisors log entries and edit their own.
