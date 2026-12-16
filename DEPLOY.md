@@ -50,6 +50,30 @@ This is the one thing tests can't prove for you (they mock R2):
 
 If the upload fails, the Render log shows the R2 error: usually a wrong Account ID, or a token without write access to that bucket.
 
+## 5b. Weekly client email: Resend and GitHub Actions
+
+The API sends clients a summary every Monday at 07:00 Nigerian time. Render's free plan has no scheduled jobs, so a GitHub Actions schedule (`.github/workflows/weekly-email.yml`) calls the API, which sends the emails through Resend.
+
+1. **Resend:** sign up at resend.com. Under **Domains**, add a domain you own (e.g. `updates.yourdomain.com`) and add the DNS records it shows (TXT, and MX or CNAME) at your DNS provider. If the DNS is on Cloudflare, leave CNAME records unproxied (grey cloud). Wait until the domain shows **Verified**. Resend needs a verified domain to send to real clients.
+2. **Resend API key:** **API Keys → Create**, with sending access only.
+3. **A shared secret** for the scheduler, made on your computer (don't paste it anywhere but the two places below):
+   ```bash
+   openssl rand -hex 32
+   ```
+4. **Render → site-log-api → Environment**, add:
+
+   | Key | Value |
+   |---|---|
+   | `RESEND_API_KEY` | the Resend key |
+   | `EMAIL_FROM` | e.g. `Site Log <updates@updates.yourdomain.com>`, on the verified domain |
+   | `JOBS_SECRET` | the secret from step 3 |
+   | `PUBLIC_URL` | `https://site-log-api.onrender.com` (set by `render.yaml`) |
+
+5. **GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret**, add `SITE_LOG_API_URL` (`https://site-log-api.onrender.com`) and `JOBS_SECRET` (the same secret).
+6. **Test it:** GitHub → **Actions → Weekly client email → Run workflow**. The run's log ends with `{"week":…,"sent":N,"skipped":…,"failed":0}`. Running it again sends nothing new (`skipped`): each client gets each week's email once.
+
+Free plan: 100 emails a day and 3,000 a month (Resend's documented limits); one email per client per week is far below that.
+
 ## 6. Android app: EAS Build
 
 1. Put your Render URL into **both** profiles in `app/eas.json` (`EXPO_PUBLIC_API_URL`), and commit. It's built into the app, so changing it later means building again.

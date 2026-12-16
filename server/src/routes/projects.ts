@@ -92,6 +92,7 @@ projectsRouter.get("/:projectId", async (req, res) => {
       address: project.address,
       site: siteJson(project),
       role: myRole,
+      weeklyEmail: project.members.find((m) => m.userId === user.id)?.weeklyEmail ?? false,
       stages: (await stagesFor([project.id])).get(project.id)!,
       // Clients see who works on the project, but not other clients or anyone's email.
       members:
@@ -125,7 +126,17 @@ projectsRouter.delete("/:projectId", async (req, res) => {
   await requireManager(projectId, user.id);
 
   const photos = await prisma.photo.findMany({ where: { entry: { projectId } }, select: { id: true } });
-  await prisma.project.delete({ where: { id: projectId } }); // entries and photo rows cascade
+  // A project clients follow is their record of the build: deleting it would take that
+  // away without warning. The manager removes the clients first, which is deliberate
+  // and visible. One statement, so a client joining at the same moment still blocks it.
+  const deleted = await prisma.project.deleteMany({ where: { id: projectId, members: { none: { role: "CLIENT" } } } });
+  if (deleted.count === 0) {
+    const clients = await prisma.projectMember.count({ where: { projectId, role: "CLIENT" } });
+    throw new HttpError(
+      409,
+      `${clients === 1 ? "A client follows" : `${clients} clients follow`} this project. Remove them from the team before deleting it.`,
+    );
+  } // entries and photo rows cascade
   // Files go after the rows: a leftover file is harmless, a row pointing at no file is not.
   await Promise.all(photos.map((p) => storage.delete(p.id).catch((err) => console.error("photo cleanup", err))));
   res.status(204).end();

@@ -235,6 +235,32 @@ async function loadAllEntries(projectId) {
   }
 }
 
+// Clients get a summary email every Monday; this lets them turn it off and on.
+function weeklyEmailSetting(projectId, initial) {
+  let on = initial;
+  const label = el("span");
+  const button = el("button", { class: "link small" });
+  const render = () => {
+    label.textContent = on ? "Weekly summary email: on (Mondays) · " : "Weekly summary email: off · ";
+    button.textContent = on ? "Turn off" : "Turn on";
+  };
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      ({
+        membership: { weeklyEmail: on },
+      } = await api(`/projects/${projectId}/membership`, { method: "PATCH", body: { weeklyEmail: !on } }));
+      render();
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  render();
+  return el("p", { class: "muted small" }, label, button);
+}
+
 async function showProject(projectId) {
   const [{ project }, entries, { projects }] = await Promise.all([
     api(`/projects/${projectId}`),
@@ -294,6 +320,7 @@ async function showProject(projectId) {
         : "The developer hasn't set the site location yet, so entries aren't checked for distance.",
     ),
     team ? el("p", { class: "muted small" }, `Site team: ${team}`) : null,
+    project.role === "CLIENT" ? weeklyEmailSetting(projectId, project.weeklyEmail) : null,
     reportForm(project),
     timeline,
   );

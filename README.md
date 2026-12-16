@@ -29,7 +29,9 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - **Client web page** (`/portal`): a manager shares a one-time invite link (e.g. on WhatsApp); the client sees the timeline, photos, warnings, edit history and PDF reports in a browser, with no app to install
 - When the same entry was changed on two devices, the app shows both versions and you choose
 - A status line on every screen says whether everything has reached the server
-- **PDF progress reports** for any period up to 31 days: every entry and photo, grouped by day, shared from the phone by email, WhatsApp or Files
+- **PDF progress reports** for any period up to 31 days: stages and sign-offs, every entry with its stage, warnings and photos, grouped by day, and a list of deleted entries; shared from the phone by email, WhatsApp or Files
+- **Weekly client email** every Monday: last week's updates, the current stage, sign-offs, warnings, deletions and up to six photos. Clients can stop it with one click or from the web page
+- A project that clients follow can't be deleted until they're removed from it
 
 ## Tech stack
 
@@ -97,7 +99,7 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | GET | `/projects` | My projects, with my role and entry count |
 | POST | `/projects` | Create a project (you become its manager) |
 | GET | `/projects/:id` | Project with members |
-| PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers) |
+| PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers; 409 while clients follow it) |
 | POST | `/projects/:id/members` | Add someone by email (managers) |
 | POST | `/projects/:id/invites` | One-time client invite link, valid 7 days (managers) |
 | GET / POST | `/invites/:token`, `/invites/:token/accept` | What the invite is for / accept it with a new or existing account (becomes a read-only client) |
@@ -115,6 +117,11 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB). 422 if the exact image was uploaded before |
 | GET | `/photos/:photoId` | Download a photo. Single photos can't be deleted; they go only with their entry |
 | GET | `/projects/:id/report?from&to&tz` | PDF progress report for up to 31 days, times in the given time zone |
+| PATCH | `/projects/:id/membership` | Your own settings for the project: `{ weeklyEmail }` |
+| GET | `/projects/:id/weekly-email/preview?week=current\|last` | The weekly email as a client would get it (managers) |
+| POST | `/jobs/weekly-email` | Sends last week's emails; `Authorization: Bearer <JOBS_SECRET>`. Started by GitHub Actions on Mondays |
+| GET | `/email/photos/:photoId?exp&sig` | A photo in an email, through a signed link that expires after 60 days |
+| GET / POST | `/email/unsubscribe?p&u&sig` | Asks / stops one project's weekly email (one-click unsubscribe sends the POST) |
 
 **Roles:** managers edit the project, its members and any entry. Supervisors log entries and edit their own.
 

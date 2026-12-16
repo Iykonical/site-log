@@ -12,8 +12,17 @@ export type ReportEntry = {
   latitude: number | null;
   longitude: number | null;
   accuracyM: number | null;
+  stageName: string | null;
+  warnings: string[]; // evidence warnings, same rules as the app and web page
   photos: ReportPhoto[];
 };
+export type ReportStage = {
+  name: string;
+  status: string; // e.g. "Day 4 of 14 · on track"
+  signedOff: { by: string; at: Date; note: string } | null;
+};
+export type ReportStageEvent = { at: Date; kind: "COMPLETED" | "REOPENED"; stage: string; by: string; note: string };
+export type ReportDeletion = { date: string; deletedAt: Date; by: string };
 export type ReportInput = {
   projectName: string;
   address: string;
@@ -23,9 +32,13 @@ export type ReportInput = {
   generatedAt: Date;
   entries: ReportEntry[]; // oldest first
   photosLeftOut: number;
+  stages: ReportStage[]; // as they stand now; empty hides the section
+  stageEvents: ReportStageEvent[]; // sign-offs and reopenings in the period
+  deletions: ReportDeletion[]; // entries in the period that were deleted
 };
 
 const ACCENT = "#E07B00";
+const WARN = "#B54708";
 const MUTED = "#6B7280";
 const THUMB_W = 160;
 const THUMB_H = 120;
@@ -47,6 +60,7 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
     if (doc.y + h > bottom()) doc.addPage();
   };
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: input.timeZone, hour: "2-digit", minute: "2-digit" });
+  const dateTime = new Intl.DateTimeFormat("en-GB", { timeZone: input.timeZone, dateStyle: "medium", timeStyle: "short" });
 
   // Title block
   doc.fillColor(ACCENT).fontSize(10).text("SITE LOG · PROGRESS REPORT", left, doc.y);
@@ -61,7 +75,48 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
     .text(
       `${input.entries.length} ${input.entries.length === 1 ? "entry" : "entries"} by ${authors} ${authors === 1 ? "person" : "people"}, ${photoCount} ${photoCount === 1 ? "photo" : "photos"}. Times in ${input.timeZone}.`,
     );
+  const warned = input.entries.filter((e) => e.warnings.length > 0).length;
+  if (warned || input.deletions.length) {
+    const parts = [];
+    if (warned) parts.push(`${warned} ${warned === 1 ? "entry has" : "entries have"} evidence warnings`);
+    if (input.deletions.length) parts.push(`${input.deletions.length} deleted (listed at the end)`);
+    doc.moveDown(0.2).fillColor(WARN).fontSize(10).text(`${parts.join("; ")}.`);
+  }
   doc.moveDown(0.5).moveTo(left, doc.y).lineTo(left + width, doc.y).strokeColor("#E5E7EB").stroke();
+
+  if (input.stages.length) {
+    const done = input.stages.filter((s) => s.signedOff).length;
+    doc.moveDown(1).fillColor(ACCENT).fontSize(13).text("Stages now", left);
+    doc.fillColor(MUTED).fontSize(9).text(`${done} of ${input.stages.length} signed off`);
+    doc.moveDown(0.3);
+    for (const s of input.stages) {
+      ensureSpace(30);
+      const y = doc.y;
+      doc.fillColor("#111827").fontSize(10).text(s.name, left, y, { width: width * 0.55 });
+      const after = doc.y;
+      doc.fillColor(MUTED).fontSize(9).text(s.status, left + width * 0.55, y, { width: width * 0.45, align: "right" });
+      doc.y = Math.max(after, doc.y);
+      if (s.signedOff) {
+        const note = s.signedOff.note ? `: ${s.signedOff.note}` : "";
+        const line = `Signed off by ${s.signedOff.by}, ${dateTime.format(s.signedOff.at)}${note}`;
+        doc.fillColor(MUTED).fontSize(8).text(line, left + 10, doc.y, { width: width - 10 });
+      }
+      doc.moveDown(0.2);
+    }
+    if (input.stageEvents.length) {
+      ensureSpace(40);
+      doc.moveDown(0.5).fillColor("#111827").fontSize(10).text("Sign-offs and reopenings in this period", left);
+      for (const e of input.stageEvents) {
+        const what = e.kind === "COMPLETED" ? "signed off" : "reopened";
+        const note = e.note ? `. ${e.kind === "REOPENED" ? "Reason" : "Note"}: ${e.note}` : "";
+        doc
+          .fillColor(e.kind === "REOPENED" ? WARN : MUTED)
+          .fontSize(9)
+          .text(`${dateTime.format(e.at)}: ${e.stage} ${what} by ${e.by}${note}`, left, doc.y, { width });
+      }
+    }
+    doc.moveDown(0.5).moveTo(left, doc.y).lineTo(left + width, doc.y).strokeColor("#E5E7EB").stroke();
+  }
 
   if (input.entries.length === 0) {
     doc.moveDown(2).fillColor(MUTED).fontSize(12).text("No entries in this period.", { align: "center" });
@@ -71,7 +126,7 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
   for (const entry of input.entries) {
     // Space to keep the note together with its first row of photos.
     const noteHeight = Math.min(doc.fontSize(11).heightOfString(entry.note, { width }), 200);
-    const entryHeight = 30 + noteHeight + (entry.photos.length > 0 ? THUMB_H + 10 : 0);
+    const entryHeight = 30 + noteHeight + entry.warnings.length * 12 + (entry.photos.length > 0 ? THUMB_H + 10 : 0);
     if (entry.date !== currentDay) {
       currentDay = entry.date;
       ensureSpace(40 + entryHeight); // a day heading never ends a page alone
@@ -79,6 +134,7 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
       doc.moveDown(0.2);
     }
     const meta = [`${time.format(entry.recordedAt)} · ${entry.authorName}`];
+    if (entry.stageName) meta.push(entry.stageName);
     if (entry.latitude !== null && entry.longitude !== null) {
       meta.push(
         `${entry.latitude.toFixed(5)}, ${entry.longitude.toFixed(5)}${entry.accuracyM !== null ? ` (±${Math.round(entry.accuracyM)} m)` : ""}`,
@@ -86,6 +142,7 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
     }
     ensureSpace(entryHeight);
     doc.moveDown(0.4).fillColor(MUTED).fontSize(9).text(meta.join("  ·  "), left, doc.y, { width });
+    for (const w of entry.warnings) doc.fillColor(WARN).fontSize(9).text(`Warning: ${w}`, left, doc.y, { width });
     doc.moveDown(0.15).fillColor("#111827").fontSize(11).text(entry.note, left, doc.y, { width });
 
     // Photos in a grid, three to a row.
@@ -120,6 +177,21 @@ export function buildReport(input: ReportInput, { compress = true } = {}): Promi
       .fillColor(MUTED)
       .fontSize(9)
       .text(`${input.photosLeftOut} more photos are in the app but not in this report (size limit).`, left);
+  }
+
+  if (input.deletions.length) {
+    ensureSpace(60);
+    doc.moveDown(1.5).fillColor(WARN).fontSize(13).text("Deleted entries", left);
+    doc
+      .fillColor(MUTED)
+      .fontSize(9)
+      .text("Entries for days in this period that were deleted. Clients see these too.", left, doc.y, { width });
+    doc.moveDown(0.3);
+    for (const d of input.deletions) {
+      ensureSpace(14);
+      const line = `Entry for ${formatDay(d.date)}: deleted by ${d.by}, ${dateTime.format(d.deletedAt)}`;
+      doc.fillColor("#111827").fontSize(10).text(line, left, doc.y, { width });
+    }
   }
 
   // Footer on every page. Writing inside the bottom margin would make pdfkit start a

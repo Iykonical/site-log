@@ -1,0 +1,28 @@
+# Sends clients last week's summary every Monday at 07:00 Nigerian time (06:00 UTC).
+# Render's free plan has no cron jobs, so GitHub starts the job by calling the API.
+# Needs two repository secrets: SITE_LOG_API_URL (https://site-log-api.onrender.com)
+# and JOBS_SECRET (the same value as JOBS_SECRET in Render).
+# GitHub may start scheduled runs some minutes late; the job is safe to run twice.
+name: Weekly client email
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch: # "Run workflow" button, for a manual send
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake the API (the free plan sleeps when idle)
+        run: curl --silent --show-error --retry 6 --retry-delay 20 --retry-all-errors --max-time 60 --fail "$API/api/health"
+        env:
+          API: ${{ secrets.SITE_LOG_API_URL }}
+      - name: Send the weekly emails
+        run: |
+          curl --silent --show-error --fail-with-body --max-time 300 \
+            -X POST -H "Authorization: Bearer $JOBS_SECRET" "$API/api/jobs/weekly-email"
+        env:
+          API: ${{ secrets.SITE_LOG_API_URL }}
+          JOBS_SECRET: ${{ secrets.JOBS_SECRET }}

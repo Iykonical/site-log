@@ -25,8 +25,27 @@ export const envSchema = z
       .string()
       .default("")
       .transform((v) => v.split(",").map((o) => o.trim()).filter(Boolean)),
+    // Where this API is reached from outside, for links and images in emails.
+    PUBLIC_URL: z
+      .url()
+      .default("http://localhost:4010")
+      .transform((v) => v.replace(/\/$/, "")),
+    // Weekly emails go through Resend when both are set. EMAIL_FROM must be on a domain
+    // verified in Resend, e.g. "Site Log <updates@example.com>".
+    RESEND_API_KEY: z.string().min(1).optional(),
+    EMAIL_FROM: z.string().min(3).optional(),
+    // Development: write emails as HTML files here instead of sending them.
+    EMAIL_PREVIEW_DIR: z.string().min(1).optional(),
+    // Shared with the scheduler (GitHub Actions) that starts the Monday email job.
+    JOBS_SECRET: z.string().min(32, "must be at least 32 characters").optional(),
   })
   .superRefine((env, ctx) => {
+    if (env.RESEND_API_KEY && env.NODE_ENV === "production" && env.PUBLIC_URL.includes("localhost")) {
+      ctx.addIssue({ code: "custom", path: ["PUBLIC_URL"], message: "must be the API's public address when emails are sent" });
+    }
+    if (env.RESEND_API_KEY && !env.EMAIL_FROM) {
+      ctx.addIssue({ code: "custom", path: ["EMAIL_FROM"], message: "required when RESEND_API_KEY is set" });
+    }
     const r2 = [env.R2_ACCOUNT_ID, env.R2_ACCESS_KEY_ID, env.R2_SECRET_ACCESS_KEY, env.R2_BUCKET];
     const set = r2.filter(Boolean).length;
     if (set > 0 && set < 4) {

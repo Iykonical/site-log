@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkSite, formatDistance } from "../../../app/src/sync/site-check.ts";
-// @ts-expect-error plain JS module served to browsers, without type declarations
 import { evidenceWarnings, formatDistance as webFormatDistance } from "../../public/portal/evidence.js";
 
 // The client web page (public/portal/evidence.js) repeats the app's warning rules,

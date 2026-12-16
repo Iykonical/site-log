@@ -32,4 +32,15 @@ services:
         sync: false
       - key: R2_BUCKET
         sync: false
+      # Weekly client emails (see DEPLOY.md). Links in emails point here.
+      - key: PUBLIC_URL
+        value: https://site-log-api.onrender.com
+      # Resend API key and a sender on a domain verified in Resend. Entered in the dashboard.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # Shared with the GitHub Actions schedule that starts the Monday job.
+      - key: JOBS_SECRET
+        sync: false
       # NODE_ENV=production is set by Render at runtime.

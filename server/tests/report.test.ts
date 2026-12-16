@@ -1,6 +1,7 @@
 import { inflateSync } from "node:zlib";
 import request from "supertest";
 import { beforeEach, describe, expect, it } from "vitest";
+import { prisma } from "../src/db.ts";
 import { addMember, app, createEntry, createProject, resetDb, signUp, type TestUser } from "./helpers.ts";
 
 // A real 1x1 PNG (with alpha), so pdfkit actually embeds it.
@@ -76,6 +77,50 @@ describe("GET /projects/:id/report", () => {
     expect(has(pdf, "Deleted one")).toBe(false);
     // The PNG and its transparency mask.
     expect(pdfContent(pdf).match(/\/Subtype \/Image/g)).toHaveLength(2);
+  });
+
+  it("shows stages, each entry's stage and warnings, sign-offs and deleted entries", async () => {
+    const supervisor = await signUp("Jean");
+    await addMember(manager, projectId, supervisor);
+    const stages = (await manager.get(`/api/projects/${projectId}/stages`)).body.stages as {
+      id: string;
+      name: string;
+    }[];
+    const foundation = stages[1]!;
+    const entry = await createEntry(supervisor, projectId, {
+      date: "2026-12-14",
+      stageId: foundation.id,
+      note: "Footings poured",
+      mockedLocation: true,
+    });
+    const photoId = crypto.randomUUID();
+    await supervisor
+      .put(`/api/entries/${entry.id}/photos/${photoId}`)
+      .set("Content-Type", "image/png")
+      .send(PNG)
+      .expect(201);
+    await manager
+      .post(`/api/projects/${projectId}/stages/${foundation.id}/complete`)
+      .send({ photoIds: [photoId], note: "Checked by engineer" })
+      .expect(200);
+    const gone = await createEntry(supervisor, projectId, { date: "2026-12-12", note: "Wrong site" });
+    await supervisor.del(`/api/projects/${projectId}/entries/${gone.id}`).expect(204);
+
+    // Fixed dates, so the test means the same next year.
+    await prisma.stageEvent.updateMany({ data: { at: new Date("2026-12-14T15:00:00Z") } });
+    const res = await report(manager, "from=2026-12-01&to=2026-12-31&tz=Africa/Lagos");
+    expect(res.status).toBe(200);
+    const text = pdfText(res.body as Buffer);
+    expect(text).toContain("Stages now");
+    expect(text).toContain("1 of 11 signed off");
+    expect(text).toContain("Complete");
+    expect(text).toContain("Signed off by Amaka");
+    expect(text).toContain("Foundation signed off by Amaka. Note: Checked by engineer");
+    expect(text).toContain("Warning: Fake GPS");
+    expect(text).toContain("Deleted entries");
+    expect(text).toContain("deleted by Jean");
+    expect(text).not.toContain("Wrong site"); // a deleted entry's content stays out
+    expect(text).toContain("1 entry has evidence warnings; 1 deleted (listed at the end).");
   });
 
   it("works for a period with no entries", async () => {

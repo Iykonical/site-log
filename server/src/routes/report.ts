@@ -4,7 +4,10 @@ import { prisma } from "../db.ts";
 import { requireMember } from "../lib/access.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
+import { evidenceWarnings } from "../../public/portal/evidence.js";
+import { progressText, stageProgress } from "../../public/portal/stage-progress.js";
 import { buildReport, type ReportEntry } from "../lib/report.ts";
+import { stagesFor } from "../lib/stages.ts";
 import { storage } from "../lib/storage.ts";
 import { parse } from "../lib/validate.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
@@ -54,6 +57,34 @@ reportRouter.get("/report", async (req, res) => {
     orderBy: [{ date: "asc" }, { recordedAt: "asc" }],
     include: { author: { select: { name: true } }, photos: { orderBy: { createdAt: "asc" } } },
   });
+  const periodStart = new Date(from);
+  const periodEnd = new Date(Date.parse(to) + 86_400_000);
+  const [stages, allEntries, deletions, stageEvents] = await Promise.all([
+    stagesFor([projectId]).then((m) => m.get(projectId) ?? []),
+    // Every live entry, for stage progress (a stage can start before the period).
+    prisma.entry.findMany({
+      where: { projectId, deletedAt: null },
+      select: { stageId: true, date: true, photos: { select: { id: true } } },
+    }),
+    prisma.entry.findMany({
+      where: { projectId, deletedAt: { not: null }, date: { gte: periodStart, lte: new Date(to) } },
+      orderBy: { date: "asc" },
+      select: { date: true, deletedAt: true, deletedBy: { select: { name: true } } },
+    }),
+    // Sign-offs and reopenings in the period (by UTC day; close enough for a summary).
+    prisma.stageEvent.findMany({
+      where: { stage: { projectId }, at: { gte: periodStart, lt: periodEnd } },
+      orderBy: { at: "asc" },
+      select: { at: true, kind: true, note: true, stage: { select: { name: true } }, by: { select: { name: true } } },
+    }),
+  ]);
+  const stageName = new Map(stages.map((s) => [s.id, s.name]));
+  const site =
+    project.siteLatitude !== null && project.siteLongitude !== null && project.siteRadiusM !== null
+      ? { latitude: project.siteLatitude, longitude: project.siteLongitude, radiusM: project.siteRadiusM }
+      : null;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
+  const progressEntries = allEntries.map((e) => ({ ...e, date: e.date.toISOString().slice(0, 10) }));
 
   let budget = MAX_PHOTOS;
   let photosLeftOut = 0;
@@ -76,6 +107,8 @@ reportRouter.get("/report", async (req, res) => {
       latitude: row.latitude,
       longitude: row.longitude,
       accuracyM: row.accuracyM,
+      stageName: row.stageId ? (stageName.get(row.stageId) ?? null) : null,
+      warnings: evidenceWarnings(row, site),
       photos,
     });
   }
@@ -89,6 +122,19 @@ reportRouter.get("/report", async (req, res) => {
     generatedAt: new Date(),
     entries,
     photosLeftOut,
+    stages: stages.map((s) => ({
+      name: s.name,
+      status: progressText(stageProgress(s, progressEntries, today)),
+      signedOff: s.completedAt
+        ? { by: s.completedBy?.name ?? "a manager", at: new Date(s.completedAt), note: s.completionNote }
+        : null,
+    })),
+    stageEvents: stageEvents.map((e) => ({ at: e.at, kind: e.kind, stage: e.stage.name, by: e.by.name, note: e.note })),
+    deletions: deletions.map((d) => ({
+      date: d.date.toISOString().slice(0, 10),
+      deletedAt: d.deletedAt!,
+      by: d.deletedBy?.name ?? "a team member",
+    })),
   });
 
   const fileName = `${project.name.replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "site"}-${from}-to-${to}.pdf`;

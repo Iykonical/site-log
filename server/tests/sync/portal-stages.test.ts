@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as app from "../../../app/src/sync/stage-progress.ts";
 import type { Stage } from "../../../app/src/sync/types.ts";
-// @ts-expect-error plain JS module served to browsers, without type declarations
 import * as web from "../../public/portal/stage-progress.js";
 
 // The client web page repeats the app's stage rules (it has no build step).
