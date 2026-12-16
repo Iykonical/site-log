@@ -121,3 +121,11 @@ const styles = StyleSheet.create({
   banner: { padding: 12, borderRadius: 10 },
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
 });
+
+export function ProgressBar({ value }: { value: number }) {
+  return (
+    <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.border, overflow: "hidden" }}>
+      <View style={{ height: 8, backgroundColor: colors.accent, width: `${Math.round(value * 100)}%` }} />
+    </View>
+  );
+}

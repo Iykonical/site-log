@@ -83,6 +83,11 @@ const MIGRATIONS: string[] = [
     ALTER TABLE projects ADD COLUMN siteRadiusM INTEGER;
     ALTER TABLE entries ADD COLUMN mockedLocation INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE entries ADD COLUMN receivedAt TEXT;`,
+  // 3: building stages. A project's stages are small and always read together, so they
+  // are kept as JSON on the project row.
+  `
+    ALTER TABLE projects ADD COLUMN stagesJson TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE entries ADD COLUMN stageId TEXT;`,
 ];
 
 // `target` is for tests that need a phone stuck on an older version.

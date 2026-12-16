@@ -21,8 +21,10 @@ describe("projects", () => {
         site: null,
         role: "MANAGER",
         entryCount: 1,
+        stages: expect.any(Array),
       },
     ]);
+    expect(res.body.projects[0].stages).toHaveLength(11);
   });
 
   it("hides projects from non-members, and treats bad ids as not found", async () => {

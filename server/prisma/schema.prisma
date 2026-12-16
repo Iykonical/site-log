@@ -8,18 +8,20 @@ datasource db {
 }
 
 model User {
-  id             String          @id @default(uuid()) @db.Uuid
-  email          String          @unique
-  name           String
-  passwordHash   String
-  createdAt      DateTime        @default(now())
-  memberships    ProjectMember[]
-  sessions       Session[]
-  entries        Entry[]         @relation("EntryAuthor")
-  deletedEntries Entry[]         @relation("EntryDeletedBy")
-  entryEdits     EntryVersion[]
-  invitesSent    Invite[]        @relation("InviteCreatedBy")
-  invitesUsed    Invite[]        @relation("InviteUsedBy")
+  id              String          @id @default(uuid()) @db.Uuid
+  email           String          @unique
+  name            String
+  passwordHash    String
+  createdAt       DateTime        @default(now())
+  memberships     ProjectMember[]
+  sessions        Session[]
+  entries         Entry[]         @relation("EntryAuthor")
+  deletedEntries  Entry[]         @relation("EntryDeletedBy")
+  entryEdits      EntryVersion[]
+  invitesSent     Invite[]        @relation("InviteCreatedBy")
+  invitesUsed     Invite[]        @relation("InviteUsedBy")
+  stagesSignedOff Stage[]         @relation("StageCompletedBy")
+  stageEvents     StageEvent[]
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -52,6 +54,7 @@ model Project {
   changeSeq     Int             @default(0)
   members       ProjectMember[]
   invites       Invite[]
+  stages        Stage[]
   entries       Entry[]
 }
 
@@ -92,6 +95,10 @@ model Entry {
   mockedLocation Boolean        @default(false)
   // When it was written on the phone, which can be long before it reaches the server.
   recordedAt     DateTime
+  // The building stage this entry is about (foundation, roofing…). Null for entries
+  // made before stages existed.
+  stageId        String?        @db.Uuid
+  stage          Stage?         @relation(fields: [stageId], references: [id], onDelete: SetNull)
   // Bumped on every change; a save based on an older version is a conflict.
   version        Int            @default(1)
   // Soft delete, so other phones learn about deletions through the change feed.
@@ -108,19 +115,21 @@ model Entry {
   versions       EntryVersion[]
 
   @@unique([projectId, seq])
+  @@index([stageId])
 }
 
 model Photo {
   // Also generated on the phone, for the same reason as Entry.id.
-  id          String   @id @db.Uuid
-  entryId     String   @db.Uuid
-  entry       Entry    @relation(fields: [entryId], references: [id], onDelete: Cascade)
-  contentType String
-  sizeBytes   Int
+  id           String              @id @db.Uuid
+  entryId      String              @db.Uuid
+  entry        Entry               @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  contentType  String
+  sizeBytes    Int
   // SHA-256 of the image bytes. Unique: the same image can't be used twice, on this
   // site or another. NULL only for photos uploaded before fingerprints existed.
-  sha256      String?  @unique
-  createdAt   DateTime @default(now())
+  sha256       String?             @unique
+  createdAt    DateTime            @default(now())
+  closesStages StageClosingPhoto[]
 
   @@index([entryId])
 }
@@ -134,6 +143,7 @@ model EntryVersion {
   version      Int // the version number this content had
   date         DateTime @db.Date
   note         String
+  stageId      String?  @db.Uuid
   // Who replaced this content with the next version, and when.
   replacedById String   @db.Uuid
   replacedBy   User     @relation(fields: [replacedById], references: [id])
@@ -159,4 +169,55 @@ model Invite {
   usedBy      User?       @relation("InviteUsedBy", fields: [usedById], references: [id], onDelete: SetNull)
 
   @@index([projectId])
+}
+
+// A building stage of a project (foundation, blockwork, roofing…), in order. A manager
+// signs a stage off with the photos that show it finished; clients see the sign-off.
+model Stage {
+  id             String              @id @default(uuid()) @db.Uuid
+  projectId      String              @db.Uuid
+  project        Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name           String
+  position       Int
+  // How long the firm expects the stage to take, for the on-track indicator.
+  plannedDays    Int?
+  completedAt    DateTime?
+  completedById  String?             @db.Uuid
+  completedBy    User?               @relation("StageCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
+  completionNote String              @default("")
+  createdAt      DateTime            @default(now())
+  entries        Entry[]
+  closingPhotos  StageClosingPhoto[]
+  events         StageEvent[]
+
+  @@index([projectId])
+}
+
+// The photos a manager chose as proof that a stage is finished.
+model StageClosingPhoto {
+  stageId String @db.Uuid
+  stage   Stage  @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  photoId String @db.Uuid
+  photo   Photo  @relation(fields: [photoId], references: [id], onDelete: Cascade)
+
+  @@id([stageId, photoId])
+}
+
+enum StageEventKind {
+  COMPLETED
+  REOPENED
+}
+
+// Every sign-off and reopening, never changed, so a reopened stage stays visible.
+model StageEvent {
+  id      String         @id @default(uuid()) @db.Uuid
+  stageId String         @db.Uuid
+  stage   Stage          @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  kind    StageEventKind
+  byId    String         @db.Uuid
+  by      User           @relation(fields: [byId], references: [id])
+  note    String         @default("")
+  at      DateTime       @default(now())
+
+  @@index([stageId])
 }

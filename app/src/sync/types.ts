@@ -1,7 +1,26 @@
 // Server shapes (see server/README.md) and local rows.
 export type Role = "MANAGER" | "SUPERVISOR" | "CLIENT"; // clients only read
 export type Site = { latitude: number; longitude: number; radiusM: number };
-export type ServerProject = { id: string; name: string; address: string; site: Site | null; role: Role };
+// A building stage, as the server sends it. entryCount and the first/last days count
+// only entries the server has; the app recounts from its own entries (see stage-progress).
+export type Stage = {
+  id: string;
+  name: string;
+  position: number;
+  plannedDays: number | null;
+  completedAt: string | null;
+  completedBy: { id: string; name: string } | null;
+  completionNote: string;
+  closingPhotoIds: string[];
+};
+export type ServerProject = {
+  id: string;
+  name: string;
+  address: string;
+  site: Site | null;
+  role: Role;
+  stages?: Stage[]; // absent from servers older than stages
+};
 
 export type ServerEntry = {
   id: string;
@@ -12,6 +31,7 @@ export type ServerEntry = {
   longitude: number | null;
   accuracyM: number | null;
   mockedLocation: boolean;
+  stageId?: string | null; // absent from servers older than stages
   recordedAt: string;
   // When the server first received the entry.
   createdAt: string;
@@ -32,6 +52,7 @@ export type EntryRow = {
   longitude: number | null;
   accuracyM: number | null;
   mockedLocation: number; // 1: the phone said the GPS fix was faked
+  stageId: string | null;
   recordedAt: string;
   receivedAt: string | null; // when the server first got it; NULL until it has
   authorId: string;
@@ -56,7 +77,8 @@ export type OutboxItem = {
   lastError: string | null;
 };
 
-export type ProjectRow = Omit<ServerProject, "site"> & {
+export type ProjectRow = Omit<ServerProject, "site" | "stages"> & {
+  stagesJson: string; // Stage[] as JSON; read it with stagesOf()
   siteLatitude: number | null;
   siteLongitude: number | null;
   siteRadiusM: number | null;
@@ -68,3 +90,5 @@ export const siteOf = (p: ProjectRow): Site | null =>
   p.siteLatitude === null || p.siteLongitude === null || p.siteRadiusM === null
     ? null
     : { latitude: p.siteLatitude, longitude: p.siteLongitude, radiusM: p.siteRadiusM };
+
+export const stagesOf = (p: ProjectRow): Stage[] => JSON.parse(p.stagesJson) as Stage[];

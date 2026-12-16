@@ -1,6 +1,7 @@
 // Read-only web page for a firm's clients. Plain JS, no build step.
 // Every value from the API is inserted with textContent, never as HTML.
 import { evidenceWarnings } from "./evidence.js";
+import { currentStage, localDay, progressText, stageProgress } from "./stage-progress.js";
 
 const main = document.getElementById("main");
 const signOutButton = document.getElementById("signout");
@@ -243,17 +244,48 @@ async function showProject(projectId) {
 
   // Newest site day first; within a day, newest first.
   entries.sort((a, b) => (a.date === b.date ? b.recordedAt.localeCompare(a.recordedAt) : b.date.localeCompare(a.date)));
-  const days = new Map();
-  for (const entry of entries) {
-    if (!days.has(entry.date)) days.set(entry.date, []);
-    days.get(entry.date).push(entry);
+  const stages = project.stages ?? [];
+  const stageNames = new Map(stages.map((s) => [s.id, s.name]));
+  const live = entries.filter((e) => !e.deletedAt);
+  const ctx = { projectId, site: project.site, stageNames };
+
+  const timeline = el("section");
+  let filter = null; // a stage id, or null for every entry
+  function renderTimeline() {
+    const shown = filter ? entries.filter((e) => e.stageId === filter) : entries;
+    const days = new Map();
+    for (const entry of shown) {
+      if (!days.has(entry.date)) days.set(entry.date, []);
+      days.get(entry.date).push(entry);
+    }
+    timeline.replaceChildren(
+      ...nodesOf([
+        filter
+          ? el(
+              "div",
+              { class: "filter" },
+              `Showing ${stageNames.get(filter)} only · `,
+              el("button", { class: "link", onclick: () => setFilter(null) }, "Show all entries"),
+            )
+          : null,
+        shown.length === 0 ? el("p", { class: "muted" }, "No entries yet.") : null,
+        [...days].map(([day, dayEntries]) => [el("h2", {}, longDay(day)), dayEntries.map((e) => entryCard(ctx, e))]),
+      ]),
+    );
   }
+  function setFilter(stageId) {
+    filter = stageId;
+    renderTimeline();
+    timeline.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  renderTimeline();
 
   const team = project.members.filter((m) => m.role !== "CLIENT").map((m) => m.name).join(", ");
   show(
     projects.length > 1 ? el("button", { class: "link", onclick: showProjects }, "‹ All projects") : null,
     el("h1", {}, project.name),
     project.address ? el("p", { class: "muted" }, project.address) : null,
+    stages.length ? stagesPanel(projectId, stages, live, setFilter) : null,
     el(
       "p",
       { class: "muted small" },
@@ -263,24 +295,105 @@ async function showProject(projectId) {
     ),
     team ? el("p", { class: "muted small" }, `Site team: ${team}`) : null,
     reportForm(project),
-    entries.length === 0 ? el("p", { class: "muted" }, "No entries yet.") : null,
-    [...days].map(([day, dayEntries]) => [el("h2", {}, longDay(day)), dayEntries.map((e) => entryCard(projectId, e, project.site))]),
+    timeline,
   );
 }
 
-function entryCard(projectId, entry, site) {
+// The building stages: how many are signed off, where the current one stands, and
+// each sign-off with its photos. Tapping a stage shows only its entries.
+function stagesPanel(projectId, stages, entries, setFilter) {
+  const today = localDay(new Date());
+  const done = stages.filter((s) => s.completedAt).length;
+  const current = currentStage(stages, entries);
+  const currentProgress = current ? stageProgress(current, entries, today) : null;
+  return el(
+    "section",
+    { class: "card stages" },
+    el("div", { class: "stages-head" },
+      el("strong", {}, current ? `Now: ${current.name}` : "All stages signed off"),
+      el("span", { class: "muted small" }, `${done} of ${stages.length} stages signed off`),
+    ),
+    currentProgress ? el("div", { class: statusClass(currentProgress) }, progressText(currentProgress)) : null,
+    el("div", { class: "bar" }, el("div", { class: "bar-fill", style: `width:${Math.round((done / stages.length) * 100)}%` })),
+    el(
+      "ol",
+      { class: "stage-list" },
+      stages.map((stage) => {
+        const progress = stageProgress(stage, entries, today);
+        return el(
+          "li",
+          { class: `stage ${progress.kind}` },
+          el(
+            "button",
+            { class: "stage-row", onclick: () => setFilter(stage.id), "aria-label": `Show ${stage.name} entries` },
+            el("span", { class: "dot" }, progress.kind === "complete" ? "✓" : ""),
+            el("span", { class: "stage-name" }, stage.name),
+            el("span", { class: `small ${statusClass(progress)}` }, progressText(progress)),
+          ),
+          stage.completedAt ? signOff(projectId, stage) : null,
+        );
+      }),
+    ),
+  );
+}
+
+function statusClass(progress) {
+  return progress.kind === "in-progress" && progress.behindBy > 0 ? "behind" : "muted";
+}
+
+function signOff(projectId, stage) {
+  const history = el("div");
+  const toggle = el("button", { class: "link small" }, "Sign-off history");
+  toggle.addEventListener("click", async () => {
+    toggle.disabled = true;
+    try {
+      const { events } = await api(`/projects/${projectId}/stages/${stage.id}/events`);
+      toggle.remove();
+      history.append(
+        el(
+          "div",
+          { class: "history" },
+          events.map((e) =>
+            el(
+              "div",
+              { class: "small" },
+              `${e.kind === "COMPLETED" ? "Signed off" : "Reopened"} by ${e.by.name}, ${dateTime(e.at)}`,
+              e.note ? el("div", { class: "muted" }, e.note) : null,
+            ),
+          ),
+        ),
+      );
+    } catch (err) {
+      toggle.disabled = false;
+      history.append(el("p", { class: "error small" }, err.message));
+    }
+  });
+  history.append(toggle);
+  return el(
+    "div",
+    { class: "signoff" },
+    el("div", { class: "small" }, `Signed off by ${stage.completedBy?.name ?? "the developer"} on ${dateTime(stage.completedAt)}`),
+    stage.completionNote ? el("div", { class: "small muted" }, stage.completionNote) : null,
+    el("div", { class: "photos" }, stage.closingPhotoIds.map((id) => photo({ id }))),
+    history,
+  );
+}
+
+function entryCard({ projectId, site, stageNames }, entry) {
+  const stage = entry.stageId ? stageNames.get(entry.stageId) : null;
   if (entry.deletedAt) {
     return el(
       "article",
       { class: "card deleted" },
       el("div", { class: "muted small" }, `${entry.author.name} · logged ${dateTime(entry.recordedAt)}`),
+      stage ? el("div", { class: "stage-tag" }, stage) : null,
       el("p", { class: "note" }, entry.note),
       el(
         "div",
         { class: "error small" },
         `Deleted by ${entry.deletedBy?.name ?? "a team member"} on ${dateTime(entry.deletedAt)}. Its photos are no longer shown.`,
       ),
-      historyToggle(projectId, entry),
+      historyToggle(projectId, entry, stageNames),
     );
   }
 
@@ -290,16 +403,17 @@ function entryCard(projectId, entry, site) {
     "article",
     { class: "card" },
     el("div", { class: "muted small" }, `${entry.author.name} · ${location}`),
+    stage ? el("div", { class: "stage-tag" }, stage) : null,
     el("p", { class: "note" }, entry.note),
     entry.photos.length ? el("div", { class: "photos" }, entry.photos.map(photo)) : null,
     evidenceWarnings(entry, site).map((w) => el("div", { class: "warn" }, `⚠ ${w}`)),
     el("div", { class: "muted small" }, `Logged on the phone: ${dateTime(entry.recordedAt)}`),
     el("div", { class: "muted small" }, `Received by the server: ${dateTime(entry.createdAt)}`),
-    historyToggle(projectId, entry),
+    historyToggle(projectId, entry, stageNames),
   );
 }
 
-function historyToggle(projectId, entry) {
+function historyToggle(projectId, entry, stageNames) {
   if (!entry.editCount) return null;
   const holder = el("div");
   const button = el(
@@ -320,7 +434,11 @@ function historyToggle(projectId, entry) {
             el(
               "div",
               {},
-              el("div", { class: "muted small" }, `Version ${v.version} (site day ${v.date}), replaced by ${v.replacedBy.name} on ${dateTime(v.replacedAt)}`),
+              el(
+                "div",
+                { class: "muted small" },
+                `Version ${v.version} (site day ${v.date}${v.stageId && stageNames.get(v.stageId) ? `, ${stageNames.get(v.stageId)}` : ""}), replaced by ${v.replacedBy.name} on ${dateTime(v.replacedAt)}`,
+              ),
               el("p", { class: "note" }, v.note),
             ),
           ),

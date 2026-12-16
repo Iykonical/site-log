@@ -32,7 +32,7 @@ describe("local database upgrade", () => {
     );
     await db.run("INSERT INTO outbox (kind, entryId, projectId) VALUES ('saveEntry', 'e1', 'p1')");
 
-    await migrate(db);
+    await migrate(db, 2);
     expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(2);
     const entry = await db.first<{ note: string; mockedLocation: number; receivedAt: string | null }>(
       "SELECT note, mockedLocation, receivedAt FROM entries WHERE id = 'e1'",
@@ -40,7 +40,7 @@ describe("local database upgrade", () => {
     expect(entry).toEqual({ note: "Logged before the update", mockedLocation: 0, receivedAt: null });
     expect((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM outbox"))!.n).toBe(1);
 
-    await migrate(db); // running again changes nothing
+    await migrate(db, 2); // running again changes nothing
     expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(2);
   });
 });

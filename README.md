@@ -20,6 +20,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - Sign up and log in; the session survives app restarts and refreshes itself
 - Projects with managers, supervisors and read-only clients
 - A timeline of each site's entries, grouped by day
+- **Building stages** (site preparation, foundation, blockwork, roofing… editable per project): every entry is tagged with its stage; each stage shows day N of its planned duration and whether it's behind; a manager signs a stage off with the photos that show it finished, and can reopen it only with a recorded reason
 - New entries with a note, camera photos (no gallery uploads), and the phone's GPS position
 - Photos are shrunk to 1600 px JPEGs on the phone before upload (a 12 MP photo goes from several MB to a few hundred KB)
 - **Works with no signal.** Entries, edits, deletions and photos save on the phone instantly and upload in the background when there's a connection. The app opens and shows every project offline.
@@ -104,6 +105,12 @@ All routes are under `/api`. Except signup, login, refresh and logout, requests 
 | PUT | `/projects/:id/entries/:entryId` | Create or update an entry; send `baseVersion` when updating |
 | DELETE | `/projects/:id/entries/:entryId` | Delete an entry (optional `?baseVersion=`). It stays visible to readers as deleted, with who deleted it |
 | GET | `/projects/:id/entries/:entryId/history` | Earlier versions of an edited entry |
+| GET / POST | `/projects/:id/stages` | The project's stages with entry counts and first/last site days / add a stage (managers) |
+| PATCH / DELETE | `/projects/:id/stages/:stageId` | Rename or set `plannedDays` / remove a stage nothing was logged against (managers) |
+| POST | `/projects/:id/stages/:stageId/move` | `{ direction: "up" \| "down" }` (managers) |
+| POST | `/projects/:id/stages/:stageId/complete` | Sign off with `{ photoIds, note }`; photos must come from the stage's own entries (managers) |
+| POST | `/projects/:id/stages/:stageId/reopen` | `{ reason }` (managers) |
+| GET | `/projects/:id/stages/:stageId/events` | Every sign-off and reopening |
 | GET | `/projects/:id/changes?since=N` | Every entry changed after change number N, including deletions |
 | PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB). 422 if the exact image was uploaded before |
 | GET | `/photos/:photoId` | Download a photo. Single photos can't be deleted; they go only with their entry |

@@ -13,11 +13,12 @@ import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
 import { InviteClient } from "../../../invite-client";
 import { SitePanel } from "../../../site-panel";
+import { stageName, StageSummary } from "../../../stage-summary";
 import { SyncBar } from "../../../sync-bar";
 import { useLocalQuery } from "../../../sync/local";
 import { getProject, listEntries, type EntryView } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
-import { siteOf, type Site } from "../../../sync/types";
+import { siteOf, stagesOf, type Site } from "../../../sync/types";
 import { Thumb } from "../../../thumb";
 import { Centered, colors } from "../../../ui";
 
@@ -96,6 +97,13 @@ export default function ProjectScreen() {
             {project?.address ? (
               <Text style={styles.muted}>{project.address}</Text>
             ) : null}
+            {project && entries && (
+              <StageSummary
+                projectId={id}
+                stages={stagesOf(project)}
+                entries={entries}
+              />
+            )}
             {project && <SitePanel project={project} />}
             {project && <InviteClient project={project} />}
             <SyncBar />
@@ -117,6 +125,7 @@ export default function ProjectScreen() {
           <EntryCard
             entry={item}
             site={project ? siteOf(project) : null}
+            stage={project ? stageName(stagesOf(project), item.stageId) : null}
             onPress={
               canEdit(item)
                 ? () =>
@@ -160,10 +169,12 @@ const BADGES = {
 function EntryCard({
   entry,
   site,
+  stage,
   onPress,
 }: {
   entry: EntryView;
   site: Site | null;
+  stage: string | null;
   onPress?: () => void;
 }) {
   const time = new Date(entry.recordedAt).toLocaleTimeString([], {
@@ -188,6 +199,7 @@ function EntryCard({
           ? ` · Location${entry.accuracyM !== null ? ` ±${Math.round(entry.accuracyM)} m` : ""}`
           : ""}
       </Text>
+      {stage && <Text style={styles.stage}>{stage}</Text>}
       <Text style={styles.note}>{entry.note}</Text>
       {entry.photos.length > 0 && (
         <ScrollView
@@ -260,6 +272,13 @@ const styles = StyleSheet.create({
   cardAlert: { borderColor: colors.danger },
   meta: { fontSize: 13, color: colors.muted },
   note: { fontSize: 16, color: colors.text, lineHeight: 22 },
+  stage: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.accent,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
   badge: { fontSize: 13, fontWeight: "600" },
   fab: {
     position: "absolute",

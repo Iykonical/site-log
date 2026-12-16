@@ -38,6 +38,8 @@ function RootStack() {
         <Stack.Screen name="project/[id]/index" options={{ title: "" }} />
         <Stack.Screen name="project/[id]/entry" options={{ title: "New entry", presentation: "modal" }} />
         <Stack.Screen name="project/[id]/report" options={{ title: "Progress report" }} />
+        <Stack.Screen name="project/[id]/stages" options={{ title: "Stages" }} />
+        <Stack.Screen name="project/[id]/stage" options={{ title: "" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />

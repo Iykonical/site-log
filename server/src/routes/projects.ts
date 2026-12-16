@@ -6,6 +6,7 @@ import { requireManager, requireMember } from "../lib/access.ts";
 import { hashRefreshToken, newRefreshToken } from "../lib/auth.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
+import { defaultStagesData, stagesFor } from "../lib/stages.ts";
 import { storage } from "../lib/storage.ts";
 import { publicUserSelect } from "../lib/users.ts";
 import { parse } from "../lib/validate.ts";
@@ -46,6 +47,7 @@ projectsRouter.get("/", async (req, res) => {
     include: { project: { include: { _count: { select: { entries: { where: { deletedAt: null } } } } } } },
     orderBy: { project: { createdAt: "desc" } },
   });
+  const stages = await stagesFor(memberships.map((m) => m.projectId));
   res.json({
     projects: memberships.map(({ role, project }) => ({
       id: project.id,
@@ -54,6 +56,7 @@ projectsRouter.get("/", async (req, res) => {
       site: siteJson(project),
       role,
       entryCount: project._count.entries,
+      stages: stages.get(project.id)!,
     })),
   });
 });
@@ -62,10 +65,15 @@ projectsRouter.post("/", async (req, res) => {
   const user = currentUser(req);
   const data = parse(projectSchema, req.body);
   const project = await prisma.project.create({
-    data: { ...data, members: { create: { userId: user.id, role: "MANAGER" } } },
+    data: {
+      ...data,
+      members: { create: { userId: user.id, role: "MANAGER" } },
+      stages: { create: defaultStagesData() },
+    },
   });
+  const stages = (await stagesFor([project.id])).get(project.id)!;
   res.status(201).json({
-    project: { id: project.id, name: project.name, address: project.address, site: null, role: "MANAGER" },
+    project: { id: project.id, name: project.name, address: project.address, site: null, role: "MANAGER", stages },
   });
 });
 
@@ -84,6 +92,7 @@ projectsRouter.get("/:projectId", async (req, res) => {
       address: project.address,
       site: siteJson(project),
       role: myRole,
+      stages: (await stagesFor([project.id])).get(project.id)!,
       // Clients see who works on the project, but not other clients or anyone's email.
       members:
         myRole === "CLIENT"

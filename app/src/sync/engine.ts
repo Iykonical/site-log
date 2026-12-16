@@ -138,6 +138,7 @@ async function pushEntry(db: Db, transport: Transport, item: OutboxItem, entry: 
         longitude: entry.longitude,
         accuracyM: entry.accuracyM,
         mockedLocation: entry.mockedLocation === 1,
+        stageId: entry.stageId,
         recordedAt: entry.recordedAt,
         ...(entry.serverVersion !== null && { baseVersion: entry.serverVersion }),
       },

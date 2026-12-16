@@ -2,10 +2,23 @@ import { randomUUID } from "expo-crypto";
 import { Image } from "expo-image";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { useUser } from "../../../auth";
 import { EvidenceTimes, EvidenceWarnings } from "../../../evidence";
-import { getLocation, localDate, takePhoto, type FixResult, type PickedPhoto } from "../../../lib/media";
+import {
+  getLocation,
+  localDate,
+  takePhoto,
+  type FixResult,
+  type PickedPhoto,
+} from "../../../lib/media";
 import { useDb, useLocalQuery } from "../../../sync/local";
 import { deletePhotoFiles, keepPhoto } from "../../../sync/photo-files";
 import {
@@ -14,21 +27,30 @@ import {
   discardFailed,
   getEntry,
   keepMine,
+  listEntries,
   retryFailed,
   saveEntry,
   takeTheirs,
   type EntryView,
 } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
-import { siteOf, type ServerEntry } from "../../../sync/types";
+import { currentStage } from "../../../sync/stage-progress";
+import { siteOf, stagesOf, type ServerEntry } from "../../../sync/types";
+import { StagePicker } from "../../../stage-picker";
 import { Thumb } from "../../../thumb";
 import { Banner, Button, Centered, colors, confirm } from "../../../ui";
 
 // New entry (no entryId) or edit an existing one. Saving writes to the phone's
 // database and returns at once; the sync service uploads in the background.
 export default function EntryScreen() {
-  const { id: projectId, entryId } = useLocalSearchParams<{ id: string; entryId?: string }>();
-  const existing = useLocalQuery((db) => (entryId ? getEntry(db, entryId) : Promise.resolve(null)), [entryId]);
+  const { id: projectId, entryId } = useLocalSearchParams<{
+    id: string;
+    entryId?: string;
+  }>();
+  const existing = useLocalQuery(
+    (db) => (entryId ? getEntry(db, entryId) : Promise.resolve(null)),
+    [entryId],
+  );
 
   if (entryId && existing === undefined) return null; // loading (a fast local read)
   if (entryId && existing === null) {
@@ -43,21 +65,44 @@ export default function EntryScreen() {
 
 type NewPhoto = PickedPhoto & { id: string };
 
-function EntryForm({ projectId, existing }: { projectId: string; existing: EntryView | null }) {
+function EntryForm({
+  projectId,
+  existing,
+}: {
+  projectId: string;
+  existing: EntryView | null;
+}) {
   const db = useDb();
   const user = useUser();
   const project = useLocalQuery((db) => getProject(db, projectId), [projectId]);
   const site = project ? siteOf(project) : null;
+  const stages = project ? stagesOf(project) : [];
+  const entries = useLocalQuery(
+    (db) => listEntries(db, projectId),
+    [projectId],
+  );
 
   // A new entry's id and time are fixed when the form opens.
   const entryId = useRef(existing?.id ?? randomUUID()).current;
-  const recordedAt = useRef(existing?.recordedAt ?? new Date().toISOString()).current;
+  const recordedAt = useRef(
+    existing?.recordedAt ?? new Date().toISOString(),
+  ).current;
 
   const [date, setDate] = useState(existing?.date ?? localDate());
   const [note, setNote] = useState(existing?.note ?? "");
   const [newPhotos, setNewPhotos] = useState<NewPhoto[]>([]);
+  // undefined: not chosen yet, so suggest the stage work is currently on.
+  const [chosenStageId, setChosenStageId] = useState<string | null | undefined>(
+    existing ? existing.stageId : undefined,
+  );
+  const stageId =
+    chosenStageId === undefined
+      ? (currentStage(stages, entries ?? [])?.id ?? null)
+      : chosenStageId;
   // Editing keeps the original position: the edit may be made somewhere else.
-  const [location, setLocation] = useState<FixResult | "locating" | "kept">(existing ? "kept" : "locating");
+  const [location, setLocation] = useState<FixResult | "locating" | "kept">(
+    existing ? "kept" : "locating",
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -92,8 +137,18 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
 
   const save = () =>
     run(async () => {
-      const fix = typeof location === "object" && location.status === "ok" ? location.fix : null;
-      const kept = await Promise.all(newPhotos.map(async (p) => ({ id: p.id, localUri: await keepPhoto(p.uri, p.id) })));
+      if (stages.length > 0 && !stageId)
+        throw new Error("Choose the stage this entry is about.");
+      const fix =
+        typeof location === "object" && location.status === "ok"
+          ? location.fix
+          : null;
+      const kept = await Promise.all(
+        newPhotos.map(async (p) => ({
+          id: p.id,
+          localUri: await keepPhoto(p.uri, p.id),
+        })),
+      );
       await saveEntry(
         db,
         {
@@ -104,9 +159,14 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
           latitude: existing ? existing.latitude : (fix?.latitude ?? null),
           longitude: existing ? existing.longitude : (fix?.longitude ?? null),
           accuracyM: existing ? existing.accuracyM : (fix?.accuracyM ?? null),
-          mockedLocation: existing ? existing.mockedLocation === 1 : (fix?.mocked ?? false),
+          mockedLocation: existing
+            ? existing.mockedLocation === 1
+            : (fix?.mocked ?? false),
+          stageId,
           recordedAt,
-          author: existing ? { id: existing.authorId, name: existing.authorName } : { id: user.id, name: user.name },
+          author: existing
+            ? { id: existing.authorId, name: existing.authorName }
+            : { id: user.id, name: user.name },
         },
         kept,
       );
@@ -114,9 +174,27 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
       router.back();
     });
 
+  // Photos a manager chose to sign off a stage; their entry can't go while it stands.
+  const signsOff = existing
+    ? stages.find((s) =>
+        existing.photos.some((p) => s.closingPhotoIds.includes(p.id)),
+      )
+    : undefined;
+
   const remove = () =>
     run(async () => {
-      if (!(await confirm("Delete this entry?", "It's removed for everyone on the project.", "Delete"))) {
+      if (signsOff) {
+        throw new Error(
+          `This entry's photos are the sign-off for ${signsOff.name}. A manager must reopen that stage first.`,
+        );
+      }
+      if (
+        !(await confirm(
+          "Delete this entry?",
+          "It's removed for everyone on the project.",
+          "Delete",
+        ))
+      ) {
         setBusy(false);
         return;
       }
@@ -125,11 +203,19 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
       router.back();
     });
 
-  const conflict = existing?.status === "conflict" && existing.conflictJson ? (JSON.parse(existing.conflictJson) as ServerEntry) : null;
+  const conflict =
+    existing?.status === "conflict" && existing.conflictJson
+      ? (JSON.parse(existing.conflictJson) as ServerEntry)
+      : null;
 
   return (
-    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-      <Stack.Screen options={{ title: existing ? "Edit entry" : "New entry" }} />
+    <ScrollView
+      contentContainerStyle={styles.form}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Stack.Screen
+        options={{ title: existing ? "Edit entry" : "New entry" }}
+      />
       {error && <Banner>{error}</Banner>}
 
       {conflict && existing && (
@@ -156,8 +242,12 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
 
       {existing?.status === "failed" && (
         <View style={styles.panel}>
-          <Text style={styles.panelTitle}>{"The server didn't accept this change"}</Text>
-          <Text style={styles.muted}>{existing.error ?? "Unknown reason."}</Text>
+          <Text style={styles.panelTitle}>
+            {"The server didn't accept this change"}
+          </Text>
+          <Text style={styles.muted}>
+            {existing.error ?? "Unknown reason."}
+          </Text>
           <View style={styles.row}>
             <Button
               title="Discard my change"
@@ -191,8 +281,14 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
       {!conflict && (
         <>
           <View style={styles.dayRow}>
-            <DayButton label="‹" onPress={() => setDate(shiftDay(date, -1))} accessibilityLabel="Previous day" />
-            <Text style={styles.day}>{date === localDate() ? `Today, ${date}` : date}</Text>
+            <DayButton
+              label="‹"
+              onPress={() => setDate(shiftDay(date, -1))}
+              accessibilityLabel="Previous day"
+            />
+            <Text style={styles.day}>
+              {date === localDate() ? `Today, ${date}` : date}
+            </Text>
             <DayButton
               label="›"
               onPress={() => setDate(shiftDay(date, 1))}
@@ -200,6 +296,15 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
               accessibilityLabel="Next day"
             />
           </View>
+
+          {stages.length > 0 && (
+            <StagePicker
+              stages={stages}
+              value={stageId}
+              onChange={setChosenStageId}
+              disabled={busy}
+            />
+          )}
 
           <View style={{ gap: 6 }}>
             <Text style={styles.label}>What happened on site?</Text>
@@ -218,17 +323,30 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
           <View style={{ gap: 8 }}>
             <Text style={styles.label}>Photos</Text>
             {(existing?.photos.length ?? 0) + newPhotos.length > 0 && (
-              <ScrollView horizontal contentContainerStyle={{ gap: 8 }} showsHorizontalScrollIndicator={false}>
+              <ScrollView
+                horizontal
+                contentContainerStyle={{ gap: 8 }}
+                showsHorizontalScrollIndicator={false}
+              >
                 {existing?.photos.map((p) => (
                   <Thumb key={p.id} photo={p} size={88} />
                 ))}
                 {newPhotos.map((p) => (
                   <View key={p.id}>
-                    <Image source={{ uri: p.uri }} style={styles.thumb} contentFit="cover" accessibilityLabel="New photo" />
+                    <Image
+                      source={{ uri: p.uri }}
+                      style={styles.thumb}
+                      contentFit="cover"
+                      accessibilityLabel="New photo"
+                    />
                     {!busy && (
                       <Pressable
                         style={styles.removePhoto}
-                        onPress={() => setNewPhotos((all) => all.filter((x) => x.id !== p.id))}
+                        onPress={() =>
+                          setNewPhotos((all) =>
+                            all.filter((x) => x.id !== p.id),
+                          )
+                        }
                         accessibilityLabel="Remove photo"
                         hitSlop={8}
                       >
@@ -239,8 +357,16 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
                 ))}
               </ScrollView>
             )}
-            <Button title="Take photo" variant="secondary" onPress={addPhoto} disabled={busy} />
-            <Text style={styles.muted}>Photos must be taken now, with the camera, so clients can trust them.</Text>
+            <Button
+              title="Take photo"
+              variant="secondary"
+              onPress={addPhoto}
+              disabled={busy}
+            />
+            <Text style={styles.muted}>
+              Photos must be taken now, with the camera, so clients can trust
+              them.
+            </Text>
           </View>
 
           <Text style={styles.muted}>{locationText(location)}</Text>
@@ -251,8 +377,19 @@ function EntryForm({ projectId, existing }: { projectId: string; existing: Entry
             </View>
           )}
 
-          <Button title="Save entry" onPress={save} disabled={busy || !note.trim()} />
-          {existing && <Button title="Delete entry" variant="secondary" onPress={remove} disabled={busy} />}
+          <Button
+            title="Save entry"
+            onPress={save}
+            disabled={busy || !note.trim()}
+          />
+          {existing && (
+            <Button
+              title="Delete entry"
+              variant="secondary"
+              onPress={remove}
+              disabled={busy}
+            />
+          )}
         </>
       )}
     </ScrollView>
@@ -270,13 +407,17 @@ function ConflictPanel(props: {
   return (
     <View style={styles.panel}>
       <Text style={styles.panelTitle}>
-        {deleted ? "Someone deleted this entry while you were editing it" : "This entry was changed on another device"}
+        {deleted
+          ? "Someone deleted this entry while you were editing it"
+          : "This entry was changed on another device"}
       </Text>
       <Text style={styles.label}>Your version</Text>
       <Text style={styles.quote}>{props.mine.note}</Text>
       {!deleted && (
         <>
-          <Text style={styles.label}>{`Their version (${props.theirs.author.name})`}</Text>
+          <Text
+            style={styles.label}
+          >{`Their version (${props.theirs.author.name})`}</Text>
           <Text style={styles.quote}>{props.theirs.note}</Text>
         </>
       )}
@@ -299,7 +440,12 @@ function ConflictPanel(props: {
   );
 }
 
-function DayButton(props: { label: string; onPress: () => void; disabled?: boolean; accessibilityLabel: string }) {
+function DayButton(props: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  accessibilityLabel: string;
+}) {
   return (
     <Pressable
       onPress={props.onPress}
@@ -315,14 +461,17 @@ function DayButton(props: { label: string; onPress: () => void; disabled?: boole
 }
 
 function locationText(location: FixResult | "locating" | "kept"): string {
-  if (location === "kept") return "Location: kept from when the entry was made.";
+  if (location === "kept")
+    return "Location: kept from when the entry was made.";
   if (location === "locating") return "Getting location…";
   if (location.status === "ok") {
     const acc = location.fix.accuracyM;
-    if (location.fix.mocked) return "Location recorded, but the phone reports it as faked. Readers will see a warning.";
+    if (location.fix.mocked)
+      return "Location recorded, but the phone reports it as faked. Readers will see a warning.";
     return `Location recorded${acc !== null ? ` (±${Math.round(acc)} m)` : ""}`;
   }
-  if (location.status === "denied") return "No location: permission denied. The entry saves without it.";
+  if (location.status === "denied")
+    return "No location: permission denied. The entry saves without it.";
   return "No location fix (indoors or GPS off). The entry saves without it.";
 }
 
@@ -332,10 +481,20 @@ function shiftDay(date: string, days: number): string {
 }
 
 const styles = StyleSheet.create({
-  form: { padding: 16, gap: 20, width: "100%", maxWidth: 720, alignSelf: "center" },
+  form: {
+    padding: 16,
+    gap: 20,
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+  },
   label: { fontSize: 14, fontWeight: "600", color: colors.text },
   muted: { color: colors.muted, fontSize: 13 },
-  dayRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  dayRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   day: { fontSize: 17, fontWeight: "700", color: colors.text },
   dayButton: {
     width: 44,
@@ -359,7 +518,12 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   row: { flexDirection: "row", gap: 12 },
-  thumb: { width: 88, height: 88, borderRadius: 8, backgroundColor: colors.border },
+  thumb: {
+    width: 88,
+    height: 88,
+    borderRadius: 8,
+    backgroundColor: colors.border,
+  },
   removePhoto: {
     position: "absolute",
     top: 4,
@@ -372,7 +536,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   removePhotoText: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  panel: { backgroundColor: colors.card, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.danger, gap: 10 },
+  panel: {
+    backgroundColor: colors.card,
+    borderRadius: 12,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    gap: 10,
+  },
   panelTitle: { fontSize: 16, fontWeight: "700", color: colors.text },
-  quote: { fontSize: 15, color: colors.text, backgroundColor: colors.bg, padding: 10, borderRadius: 8 },
+  quote: {
+    fontSize: 15,
+    color: colors.text,
+    backgroundColor: colors.bg,
+    padding: 10,
+    borderRadius: 8,
+  },
 });

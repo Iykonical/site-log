@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import type { EntryRow, EntryStatus, PhotoRow, ProjectRow, ServerEntry, ServerProject } from "./types.ts";
+import type { EntryRow, EntryStatus, PhotoRow, ProjectRow, ServerEntry, ServerProject, Stage } from "./types.ts";
 
 // Everything the app reads and writes locally. Screens call these; the sync engine
 // moves the changes to and from the server.
@@ -69,16 +69,32 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
     }
     for (const [position, p] of projects.entries()) {
       await tx.run(
-        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM, stagesJson)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, address = excluded.address,
            role = excluded.role, position = excluded.position, siteLatitude = excluded.siteLatitude,
-           siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM`,
-        [p.id, p.name, p.address, p.role, position, p.site?.latitude ?? null, p.site?.longitude ?? null, p.site?.radiusM ?? null],
+           siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM, stagesJson = excluded.stagesJson`,
+        [
+          p.id,
+          p.name,
+          p.address,
+          p.role,
+          position,
+          p.site?.latitude ?? null,
+          p.site?.longitude ?? null,
+          p.site?.radiusM ?? null,
+          JSON.stringify(p.stages ?? []),
+        ],
       );
     }
   });
   return orphanedFiles;
+}
+
+// After a stage change on the server, show it at once instead of waiting for a sync.
+export async function setLocalStages(db: Db, projectId: string, stages: Stage[]) {
+  await db.run("UPDATE projects SET stagesJson = ? WHERE id = ?", [JSON.stringify(stages), projectId]);
+  notifyLocalChange();
 }
 
 // ---- Entries ---------------------------------------------------------------------
@@ -113,6 +129,7 @@ export type Draft = {
   longitude: number | null;
   accuracyM: number | null;
   mockedLocation: boolean;
+  stageId: string | null;
   recordedAt: string;
   author: { id: string; name: string };
 };
@@ -125,19 +142,20 @@ export async function saveEntry(db: Db, draft: Draft, newPhotos: { id: string; l
       // An edit made while a conflict is shown would be ambiguous; resolve it first.
       if (existing.status === "conflict") throw new Error("Resolve the conflict on this entry first.");
       await tx.run(
-        `UPDATE entries SET date = ?, note = ?, latitude = ?, longitude = ?, accuracyM = ?,
+        `UPDATE entries SET date = ?, note = ?, stageId = ?, latitude = ?, longitude = ?, accuracyM = ?,
            localRev = localRev + 1, status = 'pending', error = NULL WHERE id = ?`,
-        [draft.date, draft.note, draft.latitude, draft.longitude, draft.accuracyM, draft.id],
+        [draft.date, draft.note, draft.stageId, draft.latitude, draft.longitude, draft.accuracyM, draft.id],
       );
     } else {
       await tx.run(
-        `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation,
-           recordedAt, authorId, authorName, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+        `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
+           recordedAt, authorId, authorName, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         [
           draft.id,
           draft.projectId,
           draft.date,
           draft.note,
+          draft.stageId,
           draft.latitude,
           draft.longitude,
           draft.accuracyM,
@@ -205,9 +223,9 @@ export async function keepMine(db: Db, id: string, newId: () => string) {
     }
     const copyId = newId();
     await tx.run(
-      `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation,
+      `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
          recordedAt, authorId, authorName, status)
-       SELECT ?, projectId, date, note, latitude, longitude, accuracyM, mockedLocation, recordedAt,
+       SELECT ?, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation, recordedAt,
          authorId, authorName, 'pending'
        FROM entries WHERE id = ?`,
       [copyId, id],
@@ -344,10 +362,10 @@ export async function removeEntry(tx: Db, id: string) {
 // Copies the server's fields into the local row.
 export async function writeServerFields(tx: Db, e: ServerEntry) {
   await tx.run(
-    `INSERT INTO entries (id, projectId, date, note, latitude, longitude, accuracyM, mockedLocation, recordedAt,
-       receivedAt, authorId, authorName, serverVersion, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
-     ON CONFLICT (id) DO UPDATE SET date = excluded.date, note = excluded.note,
+    `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
+       recordedAt, receivedAt, authorId, authorName, serverVersion, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+     ON CONFLICT (id) DO UPDATE SET date = excluded.date, note = excluded.note, stageId = excluded.stageId,
        latitude = excluded.latitude, longitude = excluded.longitude, accuracyM = excluded.accuracyM,
        mockedLocation = excluded.mockedLocation, recordedAt = excluded.recordedAt,
        receivedAt = excluded.receivedAt, authorId = excluded.authorId, authorName = excluded.authorName,
@@ -357,6 +375,7 @@ export async function writeServerFields(tx: Db, e: ServerEntry) {
       e.projectId,
       e.date,
       e.note,
+      e.stageId ?? null,
       e.latitude,
       e.longitude,
       e.accuracyM,

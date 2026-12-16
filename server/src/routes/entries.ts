@@ -24,6 +24,9 @@ const entrySchema = z
     // The phone's location API said the fix came from a fake-GPS app. Older app
     // versions don't send it.
     mockedLocation: z.boolean().default(false),
+    // The building stage. Older app versions don't send it; on an edit, absent means
+    // "keep the current stage".
+    stageId: z.uuid().nullable().optional(),
     // When the entry was written on the phone.
     recordedAt: z.iso.datetime({ offset: true }),
     // The version the phone last saw. Absent when the phone is creating the entry.
@@ -54,6 +57,10 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
   requireCanLog(role);
   const { baseVersion, ...fields } = parse(entrySchema, req.body);
   const data = { ...fields, date: new Date(fields.date), recordedAt: new Date(fields.recordedAt) };
+  if (data.stageId) {
+    const stage = await prisma.stage.findUnique({ where: { id: data.stageId }, select: { projectId: true } });
+    if (stage?.projectId !== projectId) throw new HttpError(422, "That stage isn't part of this project");
+  }
 
   const result = await prisma.$transaction(async (tx) => {
     const seq = await nextChangeSeq(tx, projectId);
@@ -81,16 +88,25 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
 
     // An edit changes only the site day and the note. Where and when the entry was
     // logged, and whether the GPS was simulated, are evidence: they stay as first sent.
-    const changed = existing.note !== data.note || existing.date.getTime() !== data.date.getTime();
+    const stageId = data.stageId === undefined ? existing.stageId : data.stageId;
+    const changed =
+      existing.note !== data.note || existing.date.getTime() !== data.date.getTime() || existing.stageId !== stageId;
     if (changed) {
       // Keep what it said before, so readers can see every version.
       await tx.entryVersion.create({
-        data: { entryId, version: existing.version, date: existing.date, note: existing.note, replacedById: user.id },
+        data: {
+          entryId,
+          version: existing.version,
+          date: existing.date,
+          note: existing.note,
+          stageId: existing.stageId,
+          replacedById: user.id,
+        },
       });
     }
     const entry = await tx.entry.update({
       where: { id: entryId },
-      data: { date: data.date, note: data.note, version: { increment: 1 }, seq },
+      data: { date: data.date, note: data.note, stageId, version: { increment: 1 }, seq },
       select: entrySelect,
     });
     return { status: 200, entry };
@@ -117,6 +133,17 @@ entriesRouter.delete("/entries/:entryId", async (req, res) => {
     const { authorId: _authorId, ...current } = existing;
     // Optional: don't delete over someone else's edit the phone hasn't seen.
     if (baseVersion !== undefined && baseVersion !== existing.version) throw conflict(current);
+    // A sign-off points at this entry's photos; deleting it would hide the proof.
+    const closing = await tx.stageClosingPhoto.findFirst({
+      where: { photo: { entryId } },
+      select: { stage: { select: { name: true } } },
+    });
+    if (closing) {
+      throw new HttpError(
+        422,
+        `This entry's photos are the sign-off for the ${closing.stage.name} stage. Reopen the stage before deleting it.`,
+      );
+    }
 
     await tx.entry.update({
       where: { id: entryId },
@@ -165,7 +192,7 @@ entriesRouter.get("/entries/:entryId/history", async (req, res) => {
   const versions = await prisma.entryVersion.findMany({
     where: { entryId },
     orderBy: { version: "asc" },
-    select: { version: true, date: true, note: true, replacedAt: true, replacedBy: { select: { id: true, name: true } } },
+    select: { version: true, date: true, note: true, stageId: true, replacedAt: true, replacedBy: { select: { id: true, name: true } } },
   });
   res.json({ versions: versions.map((v) => ({ ...v, date: v.date.toISOString().slice(0, 10) })) });
 });

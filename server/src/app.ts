@@ -10,6 +10,7 @@ import { authRouter } from "./routes/auth.ts";
 import { entriesRouter } from "./routes/entries.ts";
 import { invitesRouter } from "./routes/invites.ts";
 import { reportRouter } from "./routes/report.ts";
+import { stagesRouter } from "./routes/stages.ts";
 import { photosRouter } from "./routes/photos.ts";
 import { projectsRouter } from "./routes/projects.ts";
 
@@ -60,6 +61,7 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);
+  app.use("/api/projects/:projectId", stagesRouter);
   app.use("/api", photosRouter);
 
   // The client web page: plain HTML, CSS and JS from public/portal, same origin as the API.
