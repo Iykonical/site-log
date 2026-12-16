@@ -330,7 +330,11 @@ function stagesPanel(projectId, stages, entries, setFilter) {
             el("span", { class: "stage-name" }, stage.name),
             el("span", { class: `small ${statusClass(progress)}` }, progressText(progress)),
           ),
-          stage.completedAt ? signOff(projectId, stage) : null,
+          stage.completedAt
+            ? signOff(projectId, stage)
+            : stage.lastEvent?.kind === "REOPENED"
+              ? reopened(projectId, stage)
+              : null,
         );
       }),
     ),
@@ -341,15 +345,16 @@ function statusClass(progress) {
   return progress.kind === "in-progress" && progress.behindBy > 0 ? "behind" : "muted";
 }
 
-function signOff(projectId, stage) {
-  const history = el("div");
+// Every sign-off and reopening of a stage, loaded when the reader asks for it.
+function stageHistory(projectId, stage) {
+  const holder = el("div");
   const toggle = el("button", { class: "link small" }, "Sign-off history");
   toggle.addEventListener("click", async () => {
     toggle.disabled = true;
     try {
       const { events } = await api(`/projects/${projectId}/stages/${stage.id}/events`);
       toggle.remove();
-      history.append(
+      holder.append(
         el(
           "div",
           { class: "history" },
@@ -365,17 +370,34 @@ function signOff(projectId, stage) {
       );
     } catch (err) {
       toggle.disabled = false;
-      history.append(el("p", { class: "error small" }, err.message));
+      holder.append(el("p", { class: "error small" }, err.message));
     }
   });
-  history.append(toggle);
+  holder.append(toggle);
+  return holder;
+}
+
+function signOff(projectId, stage) {
   return el(
     "div",
     { class: "signoff" },
     el("div", { class: "small" }, `Signed off by ${stage.completedBy?.name ?? "the developer"} on ${dateTime(stage.completedAt)}`),
     stage.completionNote ? el("div", { class: "small muted" }, stage.completionNote) : null,
     el("div", { class: "photos" }, stage.closingPhotoIds.map((id) => photo({ id }))),
-    history,
+    stageHistory(projectId, stage),
+  );
+}
+
+// A stage that was signed off and then reopened: the reopening and its reason stay in
+// view, so a withdrawn sign-off never just disappears.
+function reopened(projectId, stage) {
+  const e = stage.lastEvent;
+  return el(
+    "div",
+    { class: "signoff reopened" },
+    el("div", { class: "small" }, `Was signed off, then reopened by ${e.by.name} on ${dateTime(e.at)}`),
+    e.note ? el("div", { class: "small muted" }, `Reason: ${e.note}`) : null,
+    stageHistory(projectId, stage),
   );
 }
 

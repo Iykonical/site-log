@@ -53,7 +53,14 @@ describe("stages", () => {
     const stages = await stagesOf(ada, projectId);
     expect(stages.map((s) => s.name)).toEqual(DEFAULT_STAGES);
     expect(stages.map((s) => s.position)).toEqual(DEFAULT_STAGES.map((_, i) => i + 1));
-    expect(stages[0]).toMatchObject({ plannedDays: null, completedAt: null, entryCount: 0, firstEntryOn: null });
+    expect(stages[0]).toMatchObject({
+      plannedDays: null,
+      completedAt: null,
+      entryCount: 0,
+      firstEntryOn: null,
+      lastEvent: null,
+      eventCount: 0,
+    });
     // Also on the project itself, which is how phones get them.
     expect((await ada.get(`/api/projects/${projectId}`)).body.project.stages).toHaveLength(DEFAULT_STAGES.length);
   });
@@ -191,6 +198,11 @@ describe("sign-off", () => {
     const reopened = await ada.post(`${stageUrl}/reopen`).send({ reason: "Engineer asked for extra footing on the east side" });
     expect(reopened.status).toBe(200);
     expect(reopened.body.stages[1]).toMatchObject({ completedAt: null, completedBy: null, closingPhotoIds: [] });
+    // The reopening stays visible on the stage itself, with its reason.
+    expect(reopened.body.stages[1]).toMatchObject({
+      eventCount: 2,
+      lastEvent: { kind: "REOPENED", note: "Engineer asked for extra footing on the east side", by: { name: "Ada" } },
+    });
     expect((await ada.post(`${stageUrl}/reopen`).send({ reason: "Again" })).status).toBe(409);
 
     expect((await ada.del(`/api/projects/${projectId}/entries/${entry.id}`)).status).toBe(204);

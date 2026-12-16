@@ -50,3 +50,4 @@ button { font: inherit; cursor: pointer; }
 .stage-tag { font-size: 12px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .filter { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-top: 16px; font-size: 14px; }
 @media (max-width: 520px) { .stage-row { grid-template-columns: 22px 1fr; } .stage-row > .small { grid-column: 2; } }
+.signoff.reopened { border-left-color: var(--warn); }

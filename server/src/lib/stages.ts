@@ -29,6 +29,13 @@ const stageSelect = {
   completionNote: true,
   completedBy: { select: { id: true, name: true } },
   closingPhotos: { select: { photoId: true } },
+  // The newest sign-off or reopening, so readers see a reopened stage's reason.
+  events: {
+    orderBy: { at: "desc" },
+    take: 1,
+    select: { kind: true, note: true, at: true, by: { select: { id: true, name: true } } },
+  },
+  _count: { select: { events: true } },
 } satisfies Prisma.StageSelect;
 
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
@@ -60,6 +67,8 @@ export async function stagesFor(projectIds: string[]) {
       completedBy: s.completedBy,
       completionNote: s.completionNote,
       closingPhotoIds: s.closingPhotos.map((p) => p.photoId),
+      lastEvent: s.events[0] ?? null,
+      eventCount: s._count.events,
       entryCount: st?._count._all ?? 0,
       firstEntryOn: ymd(st?._min.date),
       lastEntryOn: ymd(st?._max.date),

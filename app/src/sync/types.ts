@@ -12,6 +12,9 @@ export type Stage = {
   completedBy: { id: string; name: string } | null;
   completionNote: string;
   closingPhotoIds: string[];
+  // The newest sign-off or reopening (absent from servers before it was added).
+  lastEvent?: { kind: "COMPLETED" | "REOPENED"; note: string; at: string; by: { id: string; name: string } } | null;
+  eventCount?: number;
 };
 export type ServerProject = {
   id: string;
