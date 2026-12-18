@@ -70,7 +70,7 @@ Render's free plan blocks the usual mail ports, so this uses the Gmail API over 
    cd "/Users/m5/Documents/Project 2/site-log/server" && npm run gmail:auth
    ```
    Paste the client ID and secret when asked. The browser opens Google's sign-in: sign in as the sending account. If Google says **"Google hasn't verified this app"**, it's your own app: click **Advanced → Go to Site Log (unsafe)**, then allow sending email. Back in the terminal, give a test address: you should get "Site Log test email" (check spam too). The script then prints four values.
-7. **Render → site-log-api → Environment:** add `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` and `EMAIL_FROM` with the printed values. Don't paste them anywhere else.
+7. **Render → site-log-api → Environment:** add `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` and `EMAIL_FROM` with the printed values, and `PUBLIC_URL` = `https://site-log-api.onrender.com`. Don't paste them anywhere else.
 
 Gmail allows about 500 emails a day. If the Monday job ever reports `Gmail sign-in failed … invalid_grant`, the key was revoked or expired (changing the account's password does this): run step 6 again and replace `GMAIL_REFRESH_TOKEN`.
 
@@ -90,7 +90,7 @@ Free plan: 100 emails a day and 3,000 a month (Resend's documented limits).
    ```bash
    openssl rand -hex 32
    ```
-2. **Render → site-log-api → Environment:** add `JOBS_SECRET` (the secret) and check `PUBLIC_URL` is `https://site-log-api.onrender.com` (set by `render.yaml`).
+2. **Render → site-log-api → Environment:** add `JOBS_SECRET` (the secret) and `PUBLIC_URL` = `https://site-log-api.onrender.com`. `render.yaml` lists it, but a service that isn't synced to the Blueprint doesn't pick up new variables from it; without it, the API refuses to start once email is set up.
 3. **GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret:** add `SITE_LOG_API_URL` (`https://site-log-api.onrender.com`) and `JOBS_SECRET` (the same secret).
 4. **Test it:** GitHub → **Actions → Weekly client email → Run workflow**. The run's log ends with `{"week":…,"sent":N,"skipped":…,"failed":0}`. Running it again sends nothing new (`skipped`): each client gets each week's email once.
 
