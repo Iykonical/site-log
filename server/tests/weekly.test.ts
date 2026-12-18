@@ -275,3 +275,13 @@ describe("deleting a project", () => {
     expect((await ada.del(`/api/projects/${projectId}`)).status).toBe(204);
   });
 });
+
+describe("the privacy policy", () => {
+  it("is a public page", async () => {
+    const res = await request(app).get("/privacy");
+    expect(res.status).toBe(200);
+    expect(res.type).toBe("text/html");
+    expect(res.text).toContain("Privacy policy");
+    expect(res.text).toContain("Limited Use");
+  });
+});

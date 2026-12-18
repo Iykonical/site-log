@@ -51,3 +51,5 @@ button { font: inherit; cursor: pointer; }
 .filter { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-top: 16px; font-size: 14px; }
 @media (max-width: 520px) { .stage-row { grid-template-columns: 22px 1fr; } .stage-row > .small { grid-column: 2; } }
 .signoff.reopened { border-left-color: var(--warn); }
+.foot { max-width: 720px; margin: 0 auto; padding: 8px 16px 32px; font-size: 13px; }
+.foot a { color: var(--muted); }
