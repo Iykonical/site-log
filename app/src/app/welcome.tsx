@@ -111,10 +111,9 @@ function ChoiceCard({
 }) {
   const scale = useSharedValue(1);
   const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
-  const fadeStyle = useAnimatedStyle(() => ({ opacity: withTiming(dimmed ? 0.55 : 1, { duration: 200 }) }), [dimmed]);
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: withTiming(dimmed ? 0.55 : 1, { duration: 200 }) }));
   const chevronStyle = useAnimatedStyle(
     () => ({ transform: [{ rotate: withTiming(open ? "90deg" : "0deg", { duration: reduceMotion ? 0 : 220 }) }] }),
-    [open, reduceMotion],
   );
 
   return (

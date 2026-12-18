@@ -91,7 +91,6 @@ export default function OnboardingScreen() {
     (i, prev) => {
       if (i !== prev) scheduleOnRN(setIndex, i);
     },
-    [width],
   );
 
   const done = () => {
