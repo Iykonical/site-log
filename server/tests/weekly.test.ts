@@ -5,7 +5,7 @@ import { env } from "../src/env.ts";
 import { MemoryMailer, setMailer } from "../src/lib/mailer.ts";
 import { photoLink, unsubscribeLink } from "../src/lib/signed-links.ts";
 import { sendWeeklyEmails, weekOf } from "../src/lib/weekly.ts";
-import { addMember, app, testMailer, createEntry, createProject, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
+import { addClient, addMember, app, testMailer, createEntry, createProject, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
 
 // Week 4: the Monday summary email to clients.
 
@@ -26,12 +26,11 @@ async function addPhoto(user: TestUser, entryId: string) {
 async function setup() {
   const ada = await signUp("Ada"); // manager
   const bola = await signUp("Bola"); // supervisor
-  const chi = await signUp("Chi"); // client
-  const dayo = await signUp("Dayo"); // client
   const projectId = await createProject(ada, "Lekki <Villas>");
   await addMember(ada, projectId, bola);
-  await addMember(ada, projectId, chi, "CLIENT");
-  await addMember(ada, projectId, dayo, "CLIENT");
+  // Clients join through emailed invites.
+  const chi = await addClient(ada, projectId, "Chi");
+  const dayo = await addClient(ada, projectId, "Dayo");
   const stages = (await ada.get(`/api/projects/${projectId}/stages`)).body.stages as { id: string; name: string }[];
   return { ada, bola, chi, dayo, projectId, foundation: stages[1]! };
 }

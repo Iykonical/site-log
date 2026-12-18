@@ -8,8 +8,8 @@ type SignIn = (Tokens & { user: User; firm?: Firm; setupError?: string }) | { ch
 
 // The firm step chosen on the welcome screen, sent with signup.
 export type SignupSetup = { firmName?: string; inviteCode?: string };
-// Shown once on the home screen after signing up.
-export type Welcome = { firm?: Firm; setupError?: string };
+// Shown once on the home screen after signing up, or after a client accepts an invite.
+export type Welcome = { firm?: Firm; setupError?: string; clientProject?: string };
 
 type AuthState =
   | { status: "loading" }
@@ -21,6 +21,8 @@ type AuthContextValue = AuthState & {
   // Each resolves to a challenge when an emailed code must be entered first, else null.
   login: (email: string, password: string) => Promise<Challenge | null>;
   signup: (name: string, email: string, password: string, setup?: SignupSetup) => Promise<Challenge | null>;
+  // A client's emailed invite code: signs in to the existing account or makes one.
+  acceptClientInvite: (code: string, password: string, name: string | undefined, projectName: string) => Promise<Challenge | null>;
   verifyCode: (challengeId: string, code: string) => Promise<void>;
   resendCode: (challengeId: string) => Promise<Challenge>;
   forgotPassword: (email: string) => Promise<Challenge>;
@@ -84,6 +86,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signIn(await api<SignIn>("/auth/login", { method: "POST", body: { email, password }, auth: false })),
       signup: async (name, email, password, setup = {}) =>
         signIn(await api<SignIn>("/auth/signup", { method: "POST", body: { name, email, password, ...setup }, auth: false })),
+      acceptClientInvite: async (code, password, name, projectName) => {
+        const res = await api<SignIn>("/client-invites/accept", { method: "POST", body: { code, password, name }, auth: false });
+        if (!("challenge" in res)) setWelcome({ clientProject: projectName });
+        return signIn(res);
+      },
       verifyCode: async (challengeId, code) => {
         await signIn(await api<SignIn>("/auth/challenge/verify", { method: "POST", body: { challengeId, code }, auth: false }));
       },

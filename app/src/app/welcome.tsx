@@ -15,7 +15,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { SignupPath } from "../lib/firm";
 import { BrandMark, Button, colors, Icon, type IconName, radius, shadow } from "../ui";
 
-type Choice = { path: SignupPath; icon: IconName; title: string; body: string; steps: string[]; cta: string };
+// "client" isn't a signup: clients come in with the code from their builder's email.
+type Path = SignupPath | "client";
+type Choice = { path: Path; icon: IconName; title: string; body: string; steps: string[]; cta: string };
 
 const CHOICES: Choice[] = [
   {
@@ -42,6 +44,14 @@ const CHOICES: Choice[] = [
     steps: ["Create your account", "Confirm your email", "Add your first site"],
     cta: "Get started",
   },
+  {
+    path: "client",
+    icon: "home",
+    title: "I'm a client",
+    body: "Your builder emailed you a code to follow your project.",
+    steps: ["Enter the code from your builder's email", "Choose a password", "Follow every stage, ask questions, approve"],
+    cta: "Enter my code",
+  },
 ];
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -52,7 +62,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
-  const [selected, setSelected] = useState<SignupPath | null>(null);
+  const [selected, setSelected] = useState<Path | null>(null);
   // Entrances run once, top to bottom; none when the phone asks for less motion.
   const enter = (i: number) => (reduceMotion ? undefined : FadeInDown.delay(80 + i * 90).duration(450));
 
@@ -86,11 +96,8 @@ export default function WelcomeScreen() {
         ))}
       </View>
 
-      <Animated.View entering={enter(6)} layout={reduceMotion ? undefined : LinearTransition.duration(250)} style={styles.footer}>
+      <Animated.View entering={enter(7)} layout={reduceMotion ? undefined : LinearTransition.duration(250)} style={styles.footer}>
         <Button title="I already have an account" icon="log-in" variant="secondary" onPress={() => router.push("/login")} />
-        <Text style={styles.client}>
-          {"Following a build as a client? You don't need the app: open the invite link your builder sent you."}
-        </Text>
       </Animated.View>
     </ScrollView>
   );
@@ -163,7 +170,11 @@ function ChoiceCard({
           <Button
             title={choice.cta}
             icon="arrow-right"
-            onPress={() => router.push({ pathname: "/signup", params: { path: choice.path } })}
+            onPress={() =>
+              choice.path === "client"
+                ? router.push("/client-code")
+                : router.push({ pathname: "/signup", params: { path: choice.path } })
+            }
           />
         </Animated.View>
       )}
@@ -213,5 +224,4 @@ const styles = StyleSheet.create({
   stepNumberText: { color: colors.inkText, fontSize: 13, fontWeight: "800" },
   stepText: { flex: 1, fontSize: 15, color: colors.text },
   footer: { gap: 16 },
-  client: { fontSize: 14, color: colors.muted, lineHeight: 20, textAlign: "center", marginTop: 4 },
 });

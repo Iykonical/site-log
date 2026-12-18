@@ -24,6 +24,9 @@ export default function AccountScreen() {
     return { firm: mine.firm, security: me.security };
   }, []);
   const { data, error, reload: load, setData } = useRemote(fetcher, "You're offline. Firm and security settings need a connection.");
+  // Someone who only follows projects as a client has no use for firm setup.
+  const projects = useLocalQuery(listProjects, []);
+  const onlyClient = !!projects?.length && projects.every((p) => p.role === "CLIENT");
 
   return (
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
@@ -41,8 +44,8 @@ export default function AccountScreen() {
       {!data && !error && <ActivityIndicator color={colors.accent} />}
       {data && (
         <>
-          <SectionTitle>Firm</SectionTitle>
-          {data.firm ? <FirmCard firm={data.firm} onChange={load} /> : <NoFirm onChange={load} />}
+          {(data.firm || !onlyClient) && <SectionTitle>Firm</SectionTitle>}
+          {data.firm ? <FirmCard firm={data.firm} onChange={load} /> : !onlyClient && <NoFirm onChange={load} />}
           {data.firm && data.firm.role !== "SUPERVISOR" && <OutsideProjects firm={data.firm} />}
           <SectionTitle>Security</SectionTitle>
           <TwoFactor security={data.security} onChange={(security) => setData({ ...data, security })} />

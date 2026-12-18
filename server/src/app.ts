@@ -8,6 +8,7 @@ import { HttpError } from "./lib/http-error.ts";
 import { errorHandler } from "./middleware/error-handler.ts";
 import { authRouter } from "./routes/auth.ts";
 import { entriesRouter } from "./routes/entries.ts";
+import { feedbackRouter } from "./routes/feedback.ts";
 import { invitesRouter } from "./routes/invites.ts";
 import { reportRouter } from "./routes/report.ts";
 import { stagesRouter } from "./routes/stages.ts";
@@ -51,7 +52,8 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     app.use("/api/auth/web/login", limiter(15, 10, "Too many login attempts. Try again in 15 minutes.", true));
     app.use("/api/auth/web/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
     // Covers looking up invite tokens too, so they can't be guessed at speed (they're 256-bit anyway).
-    app.use("/api/invites", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
+    // Invite codes are guessed here if anywhere: about 59 bits each, and few tries allowed.
+    app.use("/api/client-invites", limiter(15, 20, "Too many attempts. Try again in 15 minutes."));
     app.use("/api/auth/signup", limiter(60, 5, "Too many accounts created from this network. Try again later."));
     app.use("/api/auth/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
     // Codes are 6 digits: each challenge allows 5 guesses, and these cap the guessing per network.
@@ -62,16 +64,23 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     app.use("/api/auth/firm-code", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
   }
 
+  // API answers are private and change often: no phone, browser or proxy should keep or
+  // reuse one. Routes that are safe to cache (photos) set their own header after this.
+  app.use("/api", (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  });
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
   });
   app.use("/api/auth", authRouter);
-  app.use("/api/invites", invitesRouter);
+  app.use("/api/client-invites", invitesRouter);
   app.use("/api/firms", firmsRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);
   app.use("/api/projects/:projectId", stagesRouter);
+  app.use("/api/projects/:projectId", feedbackRouter);
   app.use("/api/projects/:projectId", projectEmailRouter);
   app.use("/api/email", emailRouter);
   app.use("/api/jobs", jobsRouter);

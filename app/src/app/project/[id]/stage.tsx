@@ -1,6 +1,7 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useUser } from "../../../auth";
 import { api } from "../../../lib/api";
 import { localDate } from "../../../lib/media";
 import { changeStages, stageError } from "../../../stage-api";
@@ -34,6 +35,7 @@ export default function StageScreen() {
     stageId: string;
   }>();
   const db = useDb();
+  const user = useUser();
   const project = useLocalQuery((db) => getProject(db, projectId), [projectId]);
   const entries = useLocalQuery(
     (db) => listEntries(db, projectId),
@@ -121,9 +123,45 @@ export default function StageScreen() {
                 ) : null;
               })}
             </View>
+            {(stage.approvals ?? []).map((a) => (
+              <Text key={a.by.id} style={styles.approved}>
+                {`✓ Approved by ${a.by.id === user.id ? "you" : a.by.name} on ${when(a.at)}`}
+              </Text>
+            ))}
           </>
         )}
       </View>
+
+      {project.role === "CLIENT" && (
+        <View style={styles.card}>
+          {stage.completedAt && !(stage.approvals ?? []).some((a) => a.by.id === user.id) && (
+            <>
+              <Text style={styles.heading}>Is this stage done to your satisfaction?</Text>
+              <Text style={styles.muted}>
+                Look at the sign-off photos first. Approving tells the builder you accept this stage. Something not right? Ask instead.
+              </Text>
+              <Button
+                title="Approve this stage"
+                icon="thumbs-up"
+                disabled={busy}
+                onPress={() =>
+                  act(async () => {
+                    if (await confirm(`Approve ${stage.name}?`, "The builder sees your approval, and it stays on the record.", "Approve", false)) {
+                      await change(`/${stage.id}/approve`, "POST");
+                    }
+                  })
+                }
+              />
+            </>
+          )}
+          <Button
+            title="Ask about this stage"
+            icon="message-circle"
+            variant="secondary"
+            onPress={() => router.push({ pathname: "/project/[id]/queries", params: { id: projectId, stageId: stage.id } })}
+          />
+        </View>
+      )}
 
       {isManager && (
         <ManagerTools
@@ -362,6 +400,7 @@ function ManagerTools({
 }
 
 const styles = StyleSheet.create({
+  approved: { fontSize: 14, fontWeight: "600", color: colors.success },
   page: { padding: 16, gap: 12 },
   card: {
     backgroundColor: colors.card,

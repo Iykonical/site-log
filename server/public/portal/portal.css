@@ -55,3 +55,21 @@ button { font: inherit; cursor: pointer; }
 .signoff.reopened { border-left-color: var(--warn); }
 .foot { max-width: 720px; margin: 0 auto; padding: 8px 16px 32px; font-size: 13px; }
 .foot a { color: var(--muted); }
+
+/* Queries and approvals */
+textarea { font: inherit; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); width: 100%; box-sizing: border-box; resize: vertical; }
+.approved { color: #067647; font-weight: 600; margin-top: 6px; }
+.approve { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border-radius: 8px; background: #FFF4E5; }
+.queries form { display: grid; gap: 10px; margin: 10px 0; }
+.query-list { display: grid; gap: 10px; margin-top: 8px; }
+.query { border-top: 1px solid #eaecf0; padding-top: 10px; display: grid; gap: 6px; }
+.query-head { display: flex; justify-content: space-between; align-items: center; }
+.pill { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.pill.open { background: #FEF0C7; color: #93370D; }
+.pill.done { background: #DCFAE6; color: #067647; }
+.message { padding: 8px 10px; border-radius: 8px; }
+.message .note { margin: 4px 0 0; }
+.from-client { background: #F9FAFB; border: 1px solid #eaecf0; }
+.from-builder { background: #FFF4E5; }
+.thread { display: grid; gap: 8px; }
+.about { font-size: 13px; font-weight: 600; color: #A94C00; }

@@ -4,6 +4,7 @@ import { prisma } from "../db.ts";
 import { requireManager, requireMember } from "../lib/access.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
+import { notify, projectClients } from "../lib/notify.ts";
 import { stagesFor } from "../lib/stages.ts";
 import { parse } from "../lib/validate.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
@@ -121,6 +122,16 @@ stagesRouter.post("/stages/:stageId/complete", async (req, res) => {
     if (claimed.count === 0) throw new HttpError(409, "This stage is already signed off");
     await tx.stageClosingPhoto.createMany({ data: unique.map((photoId) => ({ stageId: stage.id, photoId })) });
     await tx.stageEvent.create({ data: { stageId: stage.id, kind: "COMPLETED", byId: user.id, note } });
+  });
+  // Clients are asked to look and approve, or ask about it.
+  const project = await prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { name: true } });
+  await notify(await projectClients(projectId), {
+    subject: `${stage.name} is signed off (${project.name})`,
+    lines: [
+      `${user.name} signed off ${stage.name} on ${project.name}, with photos showing it finished.`,
+      ...(note ? [`Their note: ${note}`] : []),
+    ],
+    action: "Open the project in the Site Log app to look at the photos, then approve the stage or ask a question.",
   });
   res.json({ stages: await stagesJson(projectId) });
 });

@@ -1,104 +1,58 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "../db.ts";
-import { checkPassword, DUMMY_HASH, hashPassword, hashRefreshToken } from "../lib/auth.ts";
-import { HttpError } from "../lib/http-error.ts";
-import { signInOrChallenge } from "../lib/signin.ts";
+import { acceptClientInvite, describeInvite, redeemClientInvite } from "../lib/client-invites.ts";
+import { signInOrChallenge, type SignInResult } from "../lib/signin.ts";
 import { parse } from "../lib/validate.ts";
 import { webTokens } from "../lib/web-session.ts";
+import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 
-// Accepting an invite link. No auth needed to look at one: the token is the secret.
+// Mounted at /api/client-invites. A client uses the code from their invite email: in the
+// app ("I'm a client") or on the web page the email links to.
 export const invitesRouter = Router();
 
-const tokenParam = z.string().min(20).max(100);
-const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
-// New client: name, email and a password. Existing account: email and password.
-const acceptSchema = z.union([
-  z.object({ name: z.string().trim().min(1).max(80), email, password: z.string().min(8, "must be at least 8 characters").max(72) }),
-  z.object({ email, password: z.string().min(1).max(72) }),
-]);
-
-const emailTaken = () =>
-  new HttpError(409, "An account with that email already exists. Choose \"I already have a Site Log account\" and sign in.");
-const gone = () => new HttpError(410, "This invite link has expired or was already used. Ask for a new one.");
-
-async function findUsableInvite(token: string) {
-  const invite = await prisma.invite.findUnique({
-    where: { tokenHash: hashRefreshToken(token) },
-    include: { project: { select: { id: true, name: true } }, createdBy: { select: { name: true } } },
-  });
-  if (!invite || invite.usedAt || invite.expiresAt < new Date()) throw gone();
-  return invite;
-}
-
-// What the invite page shows before the client signs up.
-invitesRouter.get("/:token", async (req, res) => {
-  const invite = await findUsableInvite(parse(tokenParam, req.params.token));
-  res.json({
-    invite: { projectName: invite.project.name, invitedBy: invite.createdBy.name, expiresAt: invite.expiresAt },
-  });
+const code = z.string().trim().min(1).max(40);
+const checkSchema = z.object({ code });
+const acceptSchema = z.object({
+  code,
+  password: z.string().min(1).max(72),
+  name: z.string().trim().min(1).max(80).optional(),
 });
 
-// Creates the account (or checks the password of an existing one), uses up the
-// invite, and adds the user to the project as a client. Signs them in on the web.
-invitesRouter.post("/:token/accept", async (req, res) => {
-  const token = parse(tokenParam, req.params.token);
-  const body = parse(acceptSchema, req.body);
-  const invite = await findUsableInvite(token);
+// What the code is for, shown before the client signs in or up.
+invitesRouter.post("/check", async (req, res) => {
+  res.json({ invite: await describeInvite(parse(checkSchema, req.body).code) });
+});
 
-  // Check the password (existing account) or hash it (new account) before the transaction.
-  let existingUserId: string | null = null;
-  let newPasswordHash: string | null = null;
-  if ("name" in body) {
-    if (await prisma.user.findUnique({ where: { email: body.email } })) throw emailTaken();
-    newPasswordHash = await hashPassword(body.password);
-  } else {
-    const user = await prisma.user.findUnique({ where: { email: body.email } });
-    const ok = await checkPassword(body.password, user?.passwordHash ?? DUMMY_HASH);
-    if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
-    existingUserId = user.id;
-  }
-
-  // One transaction, so a failed claim never leaves a new account behind.
-  const userId = await prisma
-    .$transaction(async (tx) => {
-      // Claim the invite atomically: of two simultaneous uses, only one matches.
-      const claimed = await tx.invite.updateMany({
-        where: { id: invite.id, usedAt: null, expiresAt: { gt: new Date() } },
-        data: { usedAt: new Date() },
-      });
-      if (claimed.count === 0) throw gone();
-      const id =
-        existingUserId ??
-        (
-          await tx.user.create({
-            data: { name: (body as { name: string }).name, email: body.email, passwordHash: newPasswordHash! },
-            select: { id: true },
-          })
-        ).id;
-      await tx.invite.update({ where: { id: invite.id }, data: { usedById: id } });
-      // Someone already on the project (say, a supervisor) keeps their role.
-      await tx.projectMember.upsert({
-        where: { projectId_userId: { projectId: invite.projectId, userId: id } },
-        create: { projectId: invite.projectId, userId: id, role: invite.role },
-        update: {},
-      });
-      return id;
-    })
-    .catch((err: unknown) => {
-      // The same email signed up between our check and the insert.
-      if ((err as { code?: string })?.code === "P2002") throw emailTaken();
-      throw err;
-    });
-
-  // Signed in now, or after the emailed code: a new account confirms its email first,
-  // and an existing one may need its sign-in code.
+async function accept(body: unknown): Promise<{ result: SignInResult; projectId: string }> {
+  const { userId, projectId } = await acceptClientInvite(parse(acceptSchema, body));
+  // The email is confirmed by now; an account that needs a sign-in code still gets one.
   const result = await signInOrChallenge(await prisma.user.findUniqueOrThrow({ where: { id: userId } }));
-  res
-    .status(200)
-    .json(
-      "challenge" in result
-        ? { challenge: result.challenge, projectId: invite.projectId }
-        : { user: result.user, projectId: invite.projectId, ...webTokens(res, result.tokens) },
-    );
+  return { result, projectId };
+}
+
+const respond = (res: Response, { result, projectId }: { result: SignInResult; projectId: string }, web: boolean) =>
+  res.json(
+    "challenge" in result
+      ? { challenge: result.challenge, projectId }
+      : web
+        ? { user: result.user, projectId, ...webTokens(res, result.tokens) }
+        : { user: result.user, projectId, ...result.tokens },
+  );
+
+// The phone: both tokens in the body.
+invitesRouter.post("/accept", async (req, res) => {
+  respond(res, await accept(req.body), false);
+});
+
+// The web page: the refresh token goes in an httpOnly cookie.
+invitesRouter.post("/web/accept", async (req, res) => {
+  respond(res, await accept(req.body), true);
+});
+
+// Already signed in (a client with another project, say): adds this one.
+invitesRouter.post("/redeem", requireAuth, async (req, res) => {
+  const user = currentUser(req);
+  const { email } = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { email: true } });
+  res.json(await redeemClientInvite({ id: user.id, email }, parse(checkSchema, req.body).code));
 });

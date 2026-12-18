@@ -31,6 +31,10 @@ model User {
   stagesSignedOff  Stage[]         @relation("StageCompletedBy")
   stageEvents      StageEvent[]
   weeklyEmails     WeeklyEmail[]
+  stageApprovals   StageApproval[]
+  queriesAsked     ClientQuery[]      @relation("QueryAuthor")
+  queriesResolved  ClientQuery[]      @relation("QueryResolvedBy")
+  queryReplies     ClientQueryReply[]
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -69,6 +73,7 @@ model Project {
   stages        Stage[]
   weeklyEmails  WeeklyEmail[]
   entries       Entry[]
+  queries       ClientQuery[]
 
   @@index([orgId])
 }
@@ -130,6 +135,7 @@ model Entry {
   seq            Int
   photos         Photo[]
   versions       EntryVersion[]
+  queries        ClientQuery[]
 
   @@unique([projectId, seq])
   @@index([stageId])
@@ -169,11 +175,14 @@ model EntryVersion {
   @@unique([entryId, version])
 }
 
-// A one-time link a manager shares (e.g. on WhatsApp) to give a client read-only access.
-// Only the token's SHA-256 is stored, like refresh tokens.
+// A client invite: a manager enters the client's name and email, and the server emails
+// them a one-time code. The code works only for that email. Only its hash is stored.
+// Invites from before email invites have no email and can't be used.
 model Invite {
   id          String      @id @default(uuid()) @db.Uuid
   tokenHash   String      @unique
+  email       String?
+  name        String?
   projectId   String      @db.Uuid
   project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   role        ProjectRole @default(CLIENT)
@@ -206,6 +215,8 @@ model Stage {
   entries        Entry[]
   closingPhotos  StageClosingPhoto[]
   events         StageEvent[]
+  approvals      StageApproval[]
+  queries        ClientQuery[]
 
   @@index([projectId])
 }
@@ -328,4 +339,55 @@ model OrgInvite {
   createdAt   DateTime     @default(now())
 
   @@index([orgId])
+}
+
+// A client's approval of a stage sign-off. It names the sign-off it approves (the
+// stage's completedAt at the time), so after a reopening and a new sign-off the old
+// approval no longer counts, but stays on record.
+model StageApproval {
+  id        String   @id @default(uuid()) @db.Uuid
+  stageId   String   @db.Uuid
+  stage     Stage    @relation(fields: [stageId], references: [id], onDelete: Cascade)
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signOffAt DateTime
+  at        DateTime @default(now())
+
+  @@unique([stageId, userId, signOffAt])
+}
+
+// A question a client asks the builder about the project, a stage or an entry, and the
+// conversation that follows. In place of messaging apps: everything stays on record.
+model ClientQuery {
+  id           String             @id @default(uuid()) @db.Uuid
+  projectId    String             @db.Uuid
+  project      Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stageId      String?            @db.Uuid
+  stage        Stage?             @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  entryId      String?            @db.Uuid
+  entry        Entry?             @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  authorId     String             @db.Uuid
+  author       User               @relation("QueryAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body         String
+  createdAt    DateTime           @default(now())
+  // The newest message, for ordering.
+  lastActivity DateTime           @default(now())
+  resolvedAt   DateTime?
+  resolvedById String?            @db.Uuid
+  resolvedBy   User?              @relation("QueryResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  replies      ClientQueryReply[]
+
+  @@index([projectId])
+}
+
+model ClientQueryReply {
+  id        String      @id @default(uuid()) @db.Uuid
+  queryId   String      @db.Uuid
+  query     ClientQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  authorId  String      @db.Uuid
+  author    User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime    @default(now())
+
+  @@index([queryId])
 }

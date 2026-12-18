@@ -62,12 +62,16 @@ function RootStack() {
         <Stack.Screen name="project/[id]/report" options={{ title: "Progress report" }} />
         <Stack.Screen name="project/[id]/stages" options={{ title: "Stages" }} />
         <Stack.Screen name="project/[id]/stage" options={{ title: "" }} />
+        <Stack.Screen name="project/[id]/queries" options={{ title: "Queries" }} />
+        <Stack.Screen name="project/[id]/query" options={{ title: "Query" }} />
+        <Stack.Screen name="add-code" options={{ title: "Add a project" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="welcome" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ title: "" }} />
         <Stack.Screen name="signup" options={{ title: "Create account" }} />
+        <Stack.Screen name="client-code" options={{ title: "I'm a client" }} />
         <Stack.Screen name="verify" options={{ title: "" }} />
         <Stack.Screen name="forgot" options={{ title: "Reset password" }} />
       </Stack.Protected>

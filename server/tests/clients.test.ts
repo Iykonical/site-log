@@ -2,34 +2,17 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/db.ts";
-import { addMember, app, createEntry, createProject, entryBody, fakeJpeg, lastCode, resetDb, signUp, type TestUser } from "./helpers.ts";
+import { addClient, addMember, app, createEntry, createProject, entryBody, fakeJpeg, inviteClient, lastInviteCode, resetDb, signUp, testMailer } from "./helpers.ts";
 
 // Week 2: invite links, the read-only client role, entry history, and web sessions.
 
 beforeEach(resetDb);
 afterAll(() => prisma.$disconnect());
 
-const tokenOf = (path: string) => path.split("#invite=")[1]!;
-
-async function invite(manager: TestUser, projectId: string) {
-  const res = await manager.post(`/api/projects/${projectId}/invites`);
-  expect(res.status).toBe(201);
-  return tokenOf(res.body.invite.path);
-}
-
-// Accepts an invite as a new client and returns request helpers with their token.
-async function acceptAsNewClient(token: string, name = "Chidi") {
-  const email = `${name.toLowerCase()}@client.test`;
-  const accepted = await request(app).post(`/api/invites/${token}/accept`).send({ name, email, password: "password123" });
-  expect(accepted.status).toBe(200);
-  // A new account confirms its email with the emailed code before it's signed in.
-  expect(accepted.body.challenge).toMatchObject({ purpose: "VERIFY_EMAIL", email: expect.stringMatching(/^\w\*+@client\.test$/) });
-  expect(accepted.body.accessToken).toBeUndefined();
-  const res = await request(app)
-    .post("/api/auth/web/challenge/verify")
-    .send({ challengeId: accepted.body.challenge.id, code: lastCode(email) });
+// Accepts an emailed invite on the web page as a new client and returns request helpers.
+async function acceptAsNewClient(code: string) {
+  const res = await request(app).post("/api/client-invites/web/accept").send({ code, password: "password123" });
   expect(res.status).toBe(200);
-  res.body.projectId = accepted.body.projectId;
   const auth = (t: request.Test) => t.set("Authorization", `Bearer ${res.body.accessToken}`);
   return {
     res,
@@ -46,105 +29,149 @@ const cookieHeader = (res: request.Response) => {
   return (raw ?? []).find((c) => c.startsWith("sl_refresh="));
 };
 
-describe("invite links", () => {
-  it("are created by managers only, and the token is stored only as a hash", async () => {
+describe("client invites", () => {
+  it("are sent by email from managers only, and the manager never gets the code", async () => {
     const ada = await signUp("Ada");
     const bola = await signUp("Bola");
-    const projectId = await createProject(ada);
+    const projectId = await createProject(ada, "Lekki Gardens Block C");
     await addMember(ada, projectId, bola);
 
-    const res = await ada.post(`/api/projects/${projectId}/invites`);
+    const res = await ada.post(`/api/projects/${projectId}/invites`).send({ name: "Chidi", email: " Chidi@Client.test " });
     expect(res.status).toBe(201);
-    expect(res.body.invite.path).toMatch(/^\/portal\/#invite=[\w-]{43}$/);
-    const stored = await prisma.invite.findFirstOrThrow();
-    expect(stored.tokenHash).not.toContain(tokenOf(res.body.invite.path));
-    expect(stored.role).toBe("CLIENT");
+    expect(res.body.invite).toMatchObject({ name: "Chidi", email: "chidi@client.test", invitedBy: "Ada" });
+    expect(JSON.stringify(res.body)).not.toMatch(/code|tokenHash|#/);
 
-    expect((await bola.post(`/api/projects/${projectId}/invites`)).status).toBe(403);
+    const mail = testMailer.sent.findLast((m) => m.to === "chidi@client.test")!;
+    expect(mail.subject).toBe("Ada invited you to follow Lekki Gardens Block C on Site Log");
+    const code = lastInviteCode("chidi@client.test");
+    expect(mail.text).toContain(`/portal/#code=${code}`);
+    const stored = await prisma.invite.findFirstOrThrow();
+    expect(stored.tokenHash).not.toContain(code.replace(/-/g, ""));
+
+    expect((await ada.get(`/api/projects/${projectId}/invites`)).body.invites).toHaveLength(1);
+    expect((await bola.post(`/api/projects/${projectId}/invites`).send({ name: "X", email: "x@client.test" })).status).toBe(403);
+    expect((await bola.get(`/api/projects/${projectId}/invites`)).status).toBe(403);
   });
 
-  it("show the project before signing up, and give a new account read-only access", async () => {
+  it("can't be skipped by adding a client directly", async () => {
+    const ada = await signUp("Ada");
+    const chidi = await signUp("Chidi");
+    const projectId = await createProject(ada);
+    const res = await ada.post(`/api/projects/${projectId}/members`).send({ email: chidi.user.email, role: "CLIENT" });
+    expect(res.status).toBe(400);
+  });
+
+  it("show the project, then make a confirmed account with read-only access", async () => {
     const ada = await signUp("Ada");
     const projectId = await createProject(ada, "Lekki Gardens Block C");
-    const token = await invite(ada, projectId);
+    const code = await inviteClient(ada, projectId);
 
-    const info = await request(app).get(`/api/invites/${token}`);
+    // Loose typing of the code still works.
+    const info = await request(app).post("/api/client-invites/check").send({ code: code.toLowerCase().replace(/-/g, " ") });
     expect(info.status).toBe(200);
-    expect(info.body.invite).toMatchObject({ projectName: "Lekki Gardens Block C", invitedBy: "Ada" });
+    expect(info.body.invite).toMatchObject({
+      projectName: "Lekki Gardens Block C",
+      builder: "Ada",
+      name: "Chidi",
+      email: "chidi@client.test",
+      hasAccount: false,
+    });
 
-    const chidi = await acceptAsNewClient(token);
+    const chidi = await acceptAsNewClient(code);
     expect(chidi.res.body.projectId).toBe(projectId);
     expect(chidi.res.body.refreshToken).toBeUndefined(); // it's in the httpOnly cookie
     expect(cookieHeader(chidi.res)).toBeDefined();
+    // The code reached that inbox, so the email is confirmed without a second code.
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: "chidi@client.test" } });
+    expect(user.emailVerifiedAt).not.toBeNull();
+    expect(user.name).toBe("Chidi");
 
     const project = await chidi.get(`/api/projects/${projectId}`);
-    expect(project.status).toBe(200);
     expect(project.body.project.role).toBe("CLIENT");
+    expect((await ada.get(`/api/projects/${projectId}/invites`)).body.invites).toEqual([]);
   });
 
-  it("work once, and not after they expire", async () => {
+  it("give the phone both tokens", async () => {
     const ada = await signUp("Ada");
     const projectId = await createProject(ada);
-    const token = await invite(ada, projectId);
-    await acceptAsNewClient(token, "Chidi");
+    const code = await inviteClient(ada, projectId);
+    const res = await request(app).post("/api/client-invites/accept").send({ code, password: "password123", name: "Chidi O." });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ projectId, user: { name: "Chidi O.", email: "chidi@client.test" } });
+    expect(res.body.refreshToken).toEqual(expect.any(String));
+  });
 
-    expect((await request(app).get(`/api/invites/${token}`)).status).toBe(410);
-    const again = await request(app)
-      .post(`/api/invites/${token}/accept`)
-      .send({ name: "Dayo", email: "dayo@client.test", password: "password123" });
-    expect(again.status).toBe(410);
-    expect(await prisma.user.findUnique({ where: { email: "dayo@client.test" } })).toBeNull();
+  it("work once, not after they expire, and only the newest code to a person works", async () => {
+    const ada = await signUp("Ada");
+    const projectId = await createProject(ada);
+    const code = await inviteClient(ada, projectId);
+    await acceptAsNewClient(code);
+    expect((await request(app).post("/api/client-invites/check").send({ code })).status).toBe(410);
+    expect((await request(app).post("/api/client-invites/web/accept").send({ code, password: "password123" })).status).toBe(410);
 
-    const expired = await invite(ada, projectId);
+    const first = await inviteClient(ada, projectId, "Dayo");
+    const second = await inviteClient(ada, projectId, "Dayo");
+    expect((await request(app).post("/api/client-invites/check").send({ code: first })).status).toBe(410);
+    expect((await request(app).post("/api/client-invites/check").send({ code: second })).status).toBe(200);
+
     await prisma.invite.updateMany({ where: { usedAt: null }, data: { expiresAt: new Date(Date.now() - 1000) } });
-    expect((await request(app).get(`/api/invites/${expired}`)).status).toBe(410);
-    expect((await request(app).get(`/api/invites/${"x".repeat(43)}`)).status).toBe(410);
+    expect((await request(app).post("/api/client-invites/check").send({ code: second })).status).toBe(410);
+    expect((await request(app).post("/api/client-invites/check").send({ code: "AAAA-BBBB-CCCC" })).status).toBe(410);
   });
 
-  it("can be used by only one of two people at the same moment", async () => {
+  it("can be cancelled by a manager", async () => {
     const ada = await signUp("Ada");
     const projectId = await createProject(ada);
-    const token = await invite(ada, projectId);
-
-    const accept = (name: string) =>
-      request(app)
-        .post(`/api/invites/${token}/accept`)
-        .send({ name, email: `${name.toLowerCase()}@client.test`, password: "password123" });
-    const statuses = (await Promise.all([accept("Chidi"), accept("Dayo")])).map((r) => r.status).sort();
-    expect(statuses).toEqual([200, 410]);
-    // The loser's account wasn't left behind.
-    expect(await prisma.user.count({ where: { email: { endsWith: "@client.test" } } })).toBe(1);
+    const code = await inviteClient(ada, projectId);
+    const [pending] = (await ada.get(`/api/projects/${projectId}/invites`)).body.invites;
+    expect((await ada.del(`/api/projects/${projectId}/invites/${pending.id}`)).status).toBe(204);
+    expect((await request(app).post("/api/client-invites/check").send({ code })).status).toBe(410);
   });
 
-  it("can be accepted with an existing account, which keeps a higher role", async () => {
+  it("can be used by only one request at the same moment", async () => {
+    const ada = await signUp("Ada");
+    const projectId = await createProject(ada);
+    const code = await inviteClient(ada, projectId);
+    const accept = () => request(app).post("/api/client-invites/accept").send({ code, password: "password123" });
+    const statuses = (await Promise.all([accept(), accept()])).map((r) => r.status).sort();
+    expect(statuses[0]).toBe(200);
+    expect([409, 410]).toContain(statuses[1]);
+    expect(await prisma.user.count({ where: { email: "chidi@client.test" } })).toBe(1);
+    expect(await prisma.projectMember.count({ where: { projectId, role: "CLIENT" } })).toBe(1);
+  });
+
+  it("need the existing account's password, and keep a higher role", async () => {
     const ada = await signUp("Ada");
     const bola = await signUp("Bola");
     const projectId = await createProject(ada);
+    const other = await createProject(ada, "Other site");
     await addMember(ada, projectId, bola);
 
-    const wrong = await request(app)
-      .post(`/api/invites/${await invite(ada, projectId)}/accept`)
-      .send({ email: bola.user.email, password: "wrong-password" });
-    expect(wrong.status).toBe(401);
+    // Bola is on one project as a supervisor and invited as a client to it too.
+    await prisma.projectMember.delete({ where: { projectId_userId: { projectId, userId: bola.user.id } } });
+    const code = await inviteClient(ada, projectId, "Bola", bola.user.email);
+    expect((await request(app).post("/api/client-invites/check").send({ code })).body.invite.hasAccount).toBe(true);
+    expect((await request(app).post("/api/client-invites/accept").send({ code, password: "wrong-password" })).status).toBe(401);
+    expect((await request(app).post("/api/client-invites/accept").send({ code, password: "password123" })).status).toBe(200);
 
-    const ok = await request(app)
-      .post(`/api/invites/${await invite(ada, projectId)}/accept`)
-      .send({ email: bola.user.email, password: "password123" });
-    expect(ok.status).toBe(200);
-    const member = await prisma.projectMember.findFirstOrThrow({ where: { userId: bola.user.id } });
-    expect(member.role).toBe("SUPERVISOR");
+    await addMember(ada, other, bola);
+    const again = await inviteClient(ada, other, "Bola", bola.user.email).catch((e: Error) => e.message);
+    expect(again).toMatch(/409/);
   });
 
-  it("refuse a new account for an email that's taken, and stay usable", async () => {
+  it("can be redeemed when signed in, only by the invited email", async () => {
     const ada = await signUp("Ada");
     const projectId = await createProject(ada);
-    const token = await invite(ada, projectId);
+    const chidi = await addClient(ada, projectId, "Chidi");
+    const second = await createProject(ada, "Second house");
+    const code = await inviteClient(ada, second, "Chidi");
+    const dayo = await signUp("Dayo");
 
-    const res = await request(app)
-      .post(`/api/invites/${token}/accept`)
-      .send({ name: "Ada again", email: ada.user.email, password: "password123" });
-    expect(res.status).toBe(409);
-    expect((await request(app).get(`/api/invites/${token}`)).status).toBe(200);
+    expect((await dayo.post("/api/client-invites/redeem").send({ code })).status).toBe(403);
+    const res = await chidi.post("/api/client-invites/redeem").send({ code });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ projectId: second, projectName: "Second house" });
+    expect((await chidi.get(`/api/projects/${second}`)).body.project.role).toBe("CLIENT");
   });
 });
 
@@ -155,7 +182,7 @@ describe("clients", () => {
     const entry = await createEntry(ada, projectId);
     const photoId = randomUUID();
     await ada.put(`/api/entries/${entry.id}/photos/${photoId}`).set("Content-Type", "image/jpeg").send(fakeJpeg());
-    const chidi = await acceptAsNewClient(await invite(ada, projectId));
+    const chidi = await acceptAsNewClient(await inviteClient(ada, projectId));
     return { ada, projectId, entry, photoId, chidi };
   }
 
@@ -198,7 +225,7 @@ describe("clients", () => {
 
   it("see the site team's names, but no emails and no other clients", async () => {
     const { ada, projectId, chidi } = await setup();
-    await acceptAsNewClient(await invite(ada, projectId), "Dayo");
+    await acceptAsNewClient(await inviteClient(ada, projectId, "Dayo"));
 
     const members = (await chidi.get(`/api/projects/${projectId}`)).body.project.members;
     expect(members).toEqual([{ id: ada.user.id, name: "Ada", role: "MANAGER" }]);

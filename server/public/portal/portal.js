@@ -77,7 +77,7 @@ async function refresh() {
 async function api(path, options = {}, as = "json") {
   let res = await rawFetch(path, options);
   if (res.status === 401 && accessToken && (await refresh())) res = await rawFetch(path, options);
-  if (res.status === 401 && !path.startsWith("/invites")) {
+  if (res.status === 401 && !path.startsWith("/client-invites")) {
     accessToken = null;
     showLogin("Your session ended. Sign in again.");
     throw new ApiError(401, "Not signed in");
@@ -168,6 +168,7 @@ function showLogin(message, notice) {
     box,
     form,
     el("p", {}, forgot),
+    el("p", {}, el("button", { type: "button", class: "link", onclick: () => showInvite() }, "I have an invite code")),
   );
 }
 
@@ -272,52 +273,79 @@ function showForgot() {
   );
 }
 
-async function showInvite(token) {
-  let invite;
-  try {
-    ({ invite } = await api(`/invites/${encodeURIComponent(token)}`));
-  } catch (err) {
-    show(el("h1", {}, "Invite link"), el("p", { class: "error" }, err.message));
-    return;
-  }
-
-  let existingAccount = false;
+// The code from the invite email (the email's link carries it after "#code="). It was
+// sent to one address, which becomes the account's email.
+async function showInvite(prefill) {
+  signOutButton.hidden = true;
   const box = errorBox();
-  const nameField = field("Your name", "name", "text", { autocomplete: "name" });
-  const passwordInput = el("input", { name: "password", type: "password", required: true, minlength: 8, autocomplete: "new-password" });
-  const passwordLabel = el("label", {}, el("span", {}, "Choose a password (at least 8 characters)"), passwordInput);
-  const submit = el("button", { type: "submit", class: "primary" }, "Create account and view project");
-  const toggle = el("button", { type: "button", class: "link" }, "I already have a Site Log account");
-  toggle.addEventListener("click", () => {
-    existingAccount = !existingAccount;
-    nameField.hidden = existingAccount;
-    nameField.querySelector("input").required = !existingAccount;
-    passwordLabel.firstChild.textContent = existingAccount ? "Password" : "Choose a password (at least 8 characters)";
-    passwordInput.minLength = existingAccount ? 0 : 8;
-    passwordInput.autocomplete = existingAccount ? "current-password" : "new-password";
-    submit.textContent = existingAccount ? "Sign in and view project" : "Create account and view project";
-    toggle.textContent = existingAccount ? "I'm new to Site Log" : "I already have a Site Log account";
-  });
-
-  const form = el("form", {}, nameField, field("Email", "email", "email", { autocomplete: "email" }), passwordLabel, submit);
+  const form = el(
+    "form",
+    {},
+    field("Invite code", "code", "text", { value: prefill ?? "", autocomplete: "off", autocapitalize: "characters", placeholder: "K7QM-4XPA-9CRT" }),
+    el("button", { type: "submit", class: "primary" }, "Continue"),
+  );
   onSubmit(form, box, async (data) => {
-    const body = { email: data.get("email"), password: data.get("password") };
-    if (!existingAccount) body.name = data.get("name");
-    const result = await api(`/invites/${encodeURIComponent(token)}/accept`, { method: "POST", body });
-    // The invite is used now: drop its token from the address bar and history.
+    const code = String(data.get("code")).trim();
+    const { invite } = await authPost("/client-invites/check", { code });
+    showInviteAccount(code, invite);
+  });
+  const signIn = el("button", { type: "button", class: "link" }, "I already follow a project: sign in");
+  signIn.addEventListener("click", () => showLogin());
+  show(
+    el("h1", {}, "Follow your project"),
+    el("p", { class: "muted" }, "Your builder adds you to Site Log and we email you a code. Enter it to see every photo, note and stage of your build."),
+    box,
+    form,
+    el("p", {}, signIn),
+  );
+  // Opened from the email's link: go straight on.
+  if (prefill) form.requestSubmit();
+}
+
+function showInviteAccount(code, invite) {
+  const box = errorBox();
+  const nameField = invite.hasAccount ? null : field("Your name", "name", "text", { autocomplete: "name", value: invite.name });
+  const form = el(
+    "form",
+    {},
+    nameField,
+    el(
+      "label",
+      {},
+      invite.hasAccount ? "Password" : "Choose a password (at least 8 characters)",
+      el("input", {
+        name: "password",
+        type: "password",
+        required: true,
+        minlength: invite.hasAccount ? undefined : 8,
+        autocomplete: invite.hasAccount ? "current-password" : "new-password",
+      }),
+    ),
+    el("button", { type: "submit", class: "primary" }, invite.hasAccount ? "Sign in and view project" : "Create account and view project"),
+  );
+  onSubmit(form, box, async (data) => {
+    const body = { code, password: data.get("password") };
+    if (!invite.hasAccount) body.name = data.get("name");
+    const result = await authPost("/client-invites/web/accept", body);
+    // The code is used now: drop it from the address bar and history.
     history.replaceState(null, "", location.pathname);
-    // A new account confirms its email first (and some accounts need a sign-in code).
+    // Only an account that asks for a sign-in code gets one here.
     if (result.challenge) return showCode(result.challenge, () => showProject(result.projectId));
     signedIn(result);
     await showProject(result.projectId);
   });
-
   show(
     el("h1", {}, invite.projectName),
-    el("p", { class: "muted" }, `${invite.invitedBy} invited you to follow this project on Site Log. You'll be able to see every entry, photo and change, but not edit anything.`),
+    el("p", { class: "muted" }, `Built by ${invite.builder}.`),
+    el(
+      "p",
+      { class: "muted" },
+      invite.hasAccount
+        ? `${invite.email} already has a Site Log account. Enter its password to add this project.`
+        : `You'll sign in as ${invite.email}. You'll see every entry, photo and stage, can ask the builder questions and approve finished stages, but can't change the record.`,
+    ),
     box,
     form,
-    el("p", {}, toggle),
   );
 }
 
@@ -327,7 +355,7 @@ async function showProjects() {
   show(
     el("h1", {}, "Your projects"),
     projects.length === 0
-      ? el("p", { class: "muted" }, "You aren't following any projects yet. Ask the developer for an invite link.")
+      ? el("p", { class: "muted" }, "You aren't following any projects yet. Ask your builder to add you as a client: we'll email you a code.")
       : projects.map((p) =>
           el(
             "button",
@@ -388,7 +416,9 @@ async function showProject(projectId) {
   const stages = project.stages ?? [];
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   const live = entries.filter((e) => !e.deletedAt);
-  const ctx = { projectId, site: project.site, stageNames };
+  const isClient = project.role === "CLIENT";
+  const queries = queriesPanel(projectId, project.role);
+  const ctx = { projectId, site: project.site, stageNames, ask: isClient ? queries.askAbout : null };
 
   const timeline = el("section");
   let filter = null; // a stage id, or null for every entry
@@ -426,7 +456,8 @@ async function showProject(projectId) {
     projects.length > 1 ? el("button", { class: "link", onclick: showProjects }, "‹ All projects") : null,
     el("h1", {}, project.name),
     project.address ? el("p", { class: "muted" }, project.address) : null,
-    stages.length ? stagesPanel(projectId, stages, live, setFilter) : null,
+    stages.length ? stagesPanel(projectId, stages, live, setFilter, { isClient, ask: queries.askAbout }) : null,
+    queries.node,
     el(
       "p",
       { class: "muted small" },
@@ -443,7 +474,7 @@ async function showProject(projectId) {
 
 // The building stages: how many are signed off, where the current one stands, and
 // each sign-off with its photos. Tapping a stage shows only its entries.
-function stagesPanel(projectId, stages, entries, setFilter) {
+function stagesPanel(projectId, stages, entries, setFilter, client) {
   const today = localDay(new Date());
   const done = stages.filter((s) => s.completedAt).length;
   const current = currentStage(stages, entries);
@@ -473,10 +504,14 @@ function stagesPanel(projectId, stages, entries, setFilter) {
             el("span", { class: `small ${statusClass(progress)}` }, progressText(progress)),
           ),
           stage.completedAt
-            ? signOff(projectId, stage)
+            ? signOff(projectId, stage, client)
             : stage.lastEvent?.kind === "REOPENED"
               ? reopened(projectId, stage)
               : null,
+          // Only where there's something to ask about: work logged or a sign-off.
+          client.isClient && (progress.kind !== "not-started" || stage.completedAt || stage.lastEvent)
+            ? el("button", { class: "link small", onclick: () => client.ask({ stageId: stage.id, label: `About ${stage.name}` }) }, "Ask about this stage")
+            : null,
         );
       }),
     ),
@@ -519,14 +554,192 @@ function stageHistory(projectId, stage) {
   return holder;
 }
 
-function signOff(projectId, stage) {
-  return el(
+function signOff(projectId, stage, client) {
+  const approvals = stage.approvals ?? [];
+  const mine = approvals.some((a) => a.by.id === currentUser?.id);
+  const node = el(
     "div",
     { class: "signoff" },
-    el("div", { class: "small" }, `Signed off by ${stage.completedBy?.name ?? "the developer"} on ${dateTime(stage.completedAt)}`),
+    el("div", { class: "small" }, `Signed off by ${stage.completedBy?.name ?? "the builder"} on ${dateTime(stage.completedAt)}`),
     stage.completionNote ? el("div", { class: "small muted" }, stage.completionNote) : null,
     el("div", { class: "photos" }, stage.closingPhotoIds.map((id) => photo({ id }))),
+    approvals.map((a) => el("div", { class: "approved small" }, `✓ Approved by ${a.by.id === currentUser?.id ? "you" : a.by.name} on ${dateTime(a.at)}`)),
+    client.isClient && !mine ? approveBox(projectId, stage, (next) => node.replaceWith(signOff(projectId, next, client))) : null,
     stageHistory(projectId, stage),
+  );
+  return node;
+}
+
+// A client accepts a signed-off stage. The approval belongs to this sign-off: if the stage
+// is reopened and signed off again, it needs approving again.
+function approveBox(projectId, stage, replace) {
+  const box = errorBox();
+  const button = el("button", { class: "primary" }, "Approve this stage");
+  button.addEventListener("click", async () => {
+    if (!confirm(`Approve ${stage.name}? The builder sees your approval, and it stays on the record.`)) return;
+    button.disabled = true;
+    setError(box, "");
+    try {
+      const { stages } = await api(`/projects/${projectId}/stages/${stage.id}/approve`, { method: "POST" });
+      replace(stages.find((s) => s.id === stage.id));
+    } catch (err) {
+      button.disabled = false;
+      setError(box, err.message);
+    }
+  });
+  return el(
+    "div",
+    { class: "approve" },
+    el("div", { class: "small" }, "Look at the sign-off photos. Done to your satisfaction? Approve it. Something not right? Ask about this stage instead."),
+    box,
+    button,
+  );
+}
+
+// Questions to the builder, and their answers. Clients ask; anyone on the project
+// replies; the person who asked or a manager resolves. Everything stays on record.
+function queriesPanel(projectId, role) {
+  const isClient = role === "CLIENT";
+  const list = el("div", { class: "query-list" }, el("p", { class: "muted small" }, "Loading queries…"));
+  const count = el("span", { class: "muted small" });
+  let about = null; // { stageId | entryId, label }
+  const aboutChip = el("div", { class: "about", hidden: true });
+  const box = errorBox();
+  const sent = el("p", { class: "notice", hidden: true }, "Sent. The builder got an email, and you'll get one when they answer.");
+  const form = isClient
+    ? el(
+        "form",
+        {},
+        aboutChip,
+        el("label", {}, "Ask the builder", el("textarea", { name: "body", required: true, maxlength: 2000, rows: 3 })),
+        el("button", { type: "submit", class: "primary" }, "Send query"),
+      )
+    : null;
+
+  function setAbout(next) {
+    about = next;
+    aboutChip.hidden = !about;
+    aboutChip.replaceChildren(
+      ...nodesOf(about ? [about.label, " · ", el("button", { type: "button", class: "link small", onclick: () => setAbout(null) }, "remove")] : []),
+    );
+  }
+
+  async function load() {
+    try {
+      const { queries, open } = await api(`/projects/${projectId}/queries`);
+      count.textContent = queries.length ? `${open} open` : "";
+      list.replaceChildren(
+        ...nodesOf(
+          queries.length
+            ? queries.map((q) => queryCard(projectId, role, q, load))
+            : el(
+                "p",
+                { class: "muted small" },
+                isClient
+                  ? "No queries yet. Ask the builder anything about the build; the conversation stays on record."
+                  : "No queries from clients yet.",
+              ),
+        ),
+      );
+    } catch (err) {
+      list.replaceChildren(el("p", { class: "error small" }, err.message));
+    }
+  }
+
+  if (form) {
+    onSubmit(form, box, async (data) => {
+      sent.hidden = true;
+      await api(`/projects/${projectId}/queries`, {
+        method: "POST",
+        body: { body: data.get("body"), stageId: about?.stageId ?? null, entryId: about?.entryId ?? null },
+      });
+      form.reset();
+      setAbout(null);
+      sent.hidden = false;
+      await load();
+    });
+  }
+  load();
+
+  const node = el(
+    "section",
+    { class: "card queries", id: "queries" },
+    el("div", { class: "stages-head" }, el("strong", {}, "Queries"), count),
+    box,
+    sent,
+    form,
+    list,
+  );
+  return {
+    node,
+    // From a stage or entry: point the question at it and bring the form into view.
+    askAbout(target) {
+      setAbout(target);
+      sent.hidden = true;
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+      form?.querySelector("textarea").focus({ preventScroll: true });
+    },
+  };
+}
+
+function queryCard(projectId, role, q, reload) {
+  const about = q.stage ? `About ${q.stage.name}` : q.entry ? `About the entry of ${longDay(q.entry.date)}` : null;
+  const thread = el("div", { class: "thread", hidden: true });
+  const toggle = el(
+    "button",
+    { class: "link small" },
+    q.replies.length ? `${q.replies.length} ${q.replies.length === 1 ? "reply" : "replies"} · open conversation` : "Open conversation",
+  );
+  toggle.addEventListener("click", () => {
+    thread.hidden = !thread.hidden;
+  });
+
+  const message = (who, at, text) =>
+    el(
+      "div",
+      { class: `message ${who.isClient ? "from-client" : "from-builder"}` },
+      el("div", { class: "muted small" }, `${who.id === currentUser?.id ? "You" : who.name} · ${who.isClient ? "client" : "builder"} · ${dateTime(at)}`),
+      el("p", { class: "note" }, text),
+    );
+
+  const box = errorBox();
+  const reply = el(
+    "form",
+    {},
+    el("label", {}, q.resolvedAt ? "Reply (opens the query again)" : "Reply", el("textarea", { name: "body", required: true, maxlength: 2000, rows: 2 })),
+    el("button", { type: "submit", class: "primary" }, "Send reply"),
+  );
+  onSubmit(reply, box, async (data) => {
+    await api(`/projects/${projectId}/queries/${q.id}/replies`, { method: "POST", body: { body: data.get("body") } });
+    await reload();
+  });
+  const canResolve = !q.resolvedAt && (role === "MANAGER" || q.author.id === currentUser?.id);
+  const resolve = canResolve ? el("button", { class: "link small" }, "Mark resolved") : null;
+  resolve?.addEventListener("click", async () => {
+    resolve.disabled = true;
+    try {
+      await api(`/projects/${projectId}/queries/${q.id}/resolve`, { method: "POST" });
+      await reload();
+    } catch (err) {
+      resolve.disabled = false;
+      setError(box, err.message);
+    }
+  });
+  thread.append(...nodesOf([q.replies.map((r) => message(r.author, r.createdAt, r.body)), box, reply, resolve]));
+
+  return el(
+    "article",
+    { class: "query" },
+    el(
+      "div",
+      { class: "query-head" },
+      el("span", { class: q.resolvedAt ? "pill done" : "pill open" }, q.resolvedAt ? "Resolved" : "Open"),
+      el("span", { class: "muted small" }, dateTime(q.lastActivity)),
+    ),
+    about ? el("div", { class: "stage-tag" }, about) : null,
+    message(q.author, q.createdAt, q.body),
+    toggle,
+    thread,
   );
 }
 
@@ -543,7 +756,7 @@ function reopened(projectId, stage) {
   );
 }
 
-function entryCard({ projectId, site, stageNames }, entry) {
+function entryCard({ projectId, site, stageNames, ask }, entry) {
   const stage = entry.stageId ? stageNames.get(entry.stageId) : null;
   if (entry.deletedAt) {
     return el(
@@ -574,6 +787,9 @@ function entryCard({ projectId, site, stageNames }, entry) {
     el("div", { class: "muted small" }, `Logged on the phone: ${dateTime(entry.recordedAt)}`),
     el("div", { class: "muted small" }, `Received by the server: ${dateTime(entry.createdAt)}`),
     historyToggle(projectId, entry, stageNames),
+    ask
+      ? el("button", { class: "link small", onclick: () => ask({ entryId: entry.id, label: `About the entry of ${longDay(entry.date)}` }) }, "Ask about this entry")
+      : null,
   );
 }
 
@@ -674,8 +890,16 @@ signOutButton.addEventListener("click", async () => {
 });
 
 async function start() {
-  const invite = new URLSearchParams(location.hash.slice(1)).get("invite");
-  if (invite) return showInvite(invite);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("code")) return showInvite(hash.get("code"));
+  // Links from before email invites carried a token; those no longer work.
+  if (hash.get("invite")) {
+    history.replaceState(null, "", location.pathname);
+    return show(
+      el("h1", {}, "This invite link has been replaced"),
+      el("p", { class: "muted" }, "Invites now come by email with a code. Ask your builder to add you as a client, then use the code from that email."),
+    );
+  }
   if (await refresh()) {
     signOutButton.hidden = false;
     return showProjects();
@@ -687,5 +911,5 @@ const fail = (err) => show(el("p", { class: "error" }, err.message ?? "Something
 start().catch(fail);
 // An invite link opened in a tab that already shows this page only changes the hash.
 window.addEventListener("hashchange", () => {
-  if (location.hash.includes("invite=")) start().catch(fail);
+  if (location.hash.includes("code=") || location.hash.includes("invite=")) start().catch(fail);
 });

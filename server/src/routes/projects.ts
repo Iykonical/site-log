@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.ts";
 import { prisma } from "../db.ts";
 import { requireManager, requireMember } from "../lib/access.ts";
-import { hashRefreshToken, newRefreshToken } from "../lib/auth.ts";
+import { createClientInvite, pendingInvites } from "../lib/client-invites.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
 import { defaultStagesData, stagesFor } from "../lib/stages.ts";
@@ -16,7 +16,6 @@ export const projectsRouter = Router();
 projectsRouter.use(requireAuth);
 
 const role = z.enum(["MANAGER", "SUPERVISOR", "CLIENT"]);
-const INVITE_DAYS = 7;
 const projectSchema = z.object({
   name: z.string().trim().min(1).max(120),
   address: z.string().trim().max(300).optional(),
@@ -36,7 +35,12 @@ const siteJson = (p: SiteColumns) =>
   p.siteLatitude === null || p.siteLongitude === null || p.siteRadiusM === null
     ? null
     : { latitude: p.siteLatitude, longitude: p.siteLongitude, radiusM: p.siteRadiusM };
-const addMemberSchema = z.object({ email: z.string().trim().toLowerCase().pipe(z.email()), role: role.default("SUPERVISOR") });
+// Staff are added directly. Clients join only through an emailed invite, so every
+// client has seen the invite and chosen to follow the project.
+const addMemberSchema = z.object({
+  email: z.string().trim().toLowerCase().pipe(z.email()),
+  role: z.enum(["MANAGER", "SUPERVISOR"], "clients are invited with Add client, which emails them").default("SUPERVISOR"),
+});
 const changeRoleSchema = z.object({ role });
 
 // Projects the user is on, plus every project of a firm they own or administer.
@@ -261,19 +265,33 @@ projectsRouter.delete("/:projectId/members/:userId", async (req, res) => {
   res.status(204).end();
 });
 
-// A one-time link a manager shares (e.g. on WhatsApp) so a client can follow the
-// project. The token is returned once and only its hash is stored. The app turns
-// `path` into a full link on the API's own address.
+// Clients are invited by email only: the manager gives the client's name and email, and
+// the server emails them a one-time code. The manager never sees the code.
+const inviteSchema = z.object({
+  name: z.string().trim().min(1, "enter the client's name").max(80),
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+});
+
 projectsRouter.post("/:projectId/invites", async (req, res) => {
   const user = currentUser(req);
   const projectId = idParam(req.params.projectId, "Project");
   await requireManager(projectId, user.id);
+  const invite = await createClientInvite(user, projectId, parse(inviteSchema, req.body));
+  res.status(201).json({ invite, invites: await pendingInvites(projectId) });
+});
 
-  const token = newRefreshToken(); // 256 random bits, base64url
-  const expiresAt = new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000);
-  await prisma.invite.create({
-    data: { tokenHash: hashRefreshToken(token), projectId, role: "CLIENT", createdById: user.id, expiresAt },
-  });
-  // The token goes after "#": browsers don't send that part to servers or in Referer headers.
-  res.status(201).json({ invite: { path: `/portal/#invite=${token}`, expiresAt } });
+projectsRouter.get("/:projectId/invites", async (req, res) => {
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, currentUser(req).id);
+  res.json({ invites: await pendingInvites(projectId) });
+});
+
+// Cancels an invite that hasn't been used: its code stops working.
+projectsRouter.delete("/:projectId/invites/:inviteId", async (req, res) => {
+  const projectId = idParam(req.params.projectId, "Project");
+  await requireManager(projectId, currentUser(req).id);
+  const inviteId = idParam(req.params.inviteId, "Invite");
+  const deleted = await prisma.invite.deleteMany({ where: { id: inviteId, projectId, usedAt: null } });
+  if (deleted.count === 0) throw new HttpError(404, "Invite not found");
+  res.status(204).end();
 });

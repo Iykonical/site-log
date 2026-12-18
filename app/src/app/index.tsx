@@ -41,8 +41,10 @@ export default function ProjectsScreen() {
   const fetchFirm = useCallback(() => api<{ firm: Firm | null }>("/firms/mine"), []);
   const myFirm = useRemote(fetchFirm, "").data?.firm;
   const firm = myFirm?.name ?? projects?.find((p) => p.firm)?.firm ?? null;
+  // Someone who only follows builds: no firm, and a client on every project they have.
+  const isClient = !myFirm && !!projects?.length && projects.every((p) => p.role === "CLIENT");
   // Supervisors in a firm log on the firm's projects; they don't create their own.
-  const canCreate = myFirm?.role !== "SUPERVISOR";
+  const canCreate = !isClient && myFirm?.role !== "SUPERVISOR";
   const firstLoad = projects?.length === 0 && sync.lastSyncedAt === null && sync.state === "syncing";
 
   const header = (
@@ -72,6 +74,9 @@ export default function ProjectsScreen() {
         <Text style={styles.sectionTitle}>Your projects</Text>
         {!creating && canCreate && (
           <Button title="New project" icon="plus" variant="ghost" onPress={() => setCreating(true)} style={{ paddingHorizontal: 4 }} />
+        )}
+        {isClient && (
+          <Button title="Add a project" icon="key" variant="ghost" onPress={() => router.push("/add-code")} style={{ paddingHorizontal: 4 }} />
         )}
       </View>
       {creating && <NewProjectForm onDone={() => setCreating(false)} />}
@@ -110,10 +115,13 @@ export default function ProjectsScreen() {
   );
 }
 
-// Once, after signing up: how the firm step chosen on the welcome screen went.
+// Once, after signing up: how the firm step chosen on the welcome screen went, or the
+// project a client just joined.
 function WelcomeNote({ welcome, onDismiss }: { welcome: Welcome; onDismiss: () => void }) {
-  const { firm, setupError } = welcome;
-  const text = setupError
+  const { firm, setupError, clientProject } = welcome;
+  const text = clientProject
+    ? `You're following ${clientProject}. Every photo, note and stage your builder logs shows up here. Questions go to the builder from the project, and they're answered by email and in the app.`
+    : setupError
     ? `Your account is ready, but you're not in the firm yet: ${setupError} Enter a new code under Account.`
     : firm?.role === "OWNER"
       ? `${firm.name} is set up and you're its owner. Next, invite your staff and create your sites.`

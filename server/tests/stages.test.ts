@@ -3,7 +3,7 @@ import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/db.ts";
 import { DEFAULT_STAGES } from "../src/lib/stages.ts";
-import { addMember, app, createEntry, createProject, entryBody, fakeJpeg, lastCode, resetDb, signUp, type TestUser } from "./helpers.ts";
+import { addClient, addMember, app, createEntry, createProject, entryBody, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
 
 // Week 3: building stages, planned durations, and sign-off with photos.
 
@@ -217,14 +217,7 @@ describe("sign-off", () => {
     await ada.post(`${stageUrl}/reopen`).send({ reason: "Cracks found" });
     await ada.post(`${stageUrl}/complete`).send({ photoIds: [id], note: "Repaired" });
 
-    const invite = await ada.post(`/api/projects/${projectId}/invites`);
-    const token = invite.body.invite.path.split("#invite=")[1];
-    const started = await request(app)
-      .post(`/api/invites/${token}/accept`)
-      .send({ name: "Chidi", email: "chidi@client.test", password: "password123" });
-    const accepted = await request(app)
-      .post("/api/auth/web/challenge/verify")
-      .send({ challengeId: started.body.challenge.id, code: lastCode("chidi@client.test") });
+    const accepted = { body: { accessToken: (await addClient(ada, projectId)).accessToken } };
     const events = await request(app)
       .get(`${stageUrl}/events`)
       .set("Authorization", `Bearer ${accepted.body.accessToken}`);

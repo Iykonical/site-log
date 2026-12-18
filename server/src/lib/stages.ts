@@ -36,6 +36,8 @@ const stageSelect = {
     select: { kind: true, note: true, at: true, by: { select: { id: true, name: true } } },
   },
   _count: { select: { events: true } },
+  // Clients' approvals; only those of the current sign-off count (filtered below).
+  approvals: { orderBy: { at: "asc" }, select: { signOffAt: true, at: true, user: { select: { id: true, name: true } } } },
 } satisfies Prisma.StageSelect;
 
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
@@ -68,6 +70,9 @@ export async function stagesFor(projectIds: string[]) {
       completionNote: s.completionNote,
       closingPhotoIds: s.closingPhotos.map((p) => p.photoId),
       lastEvent: s.events[0] ?? null,
+      approvals: s.approvals
+        .filter((a) => s.completedAt !== null && a.signOffAt.getTime() === s.completedAt.getTime())
+        .map((a) => ({ by: a.user, at: a.at })),
       eventCount: s._count.events,
       entryCount: st?._count._all ?? 0,
       firstEntryOn: ymd(st?._min.date),

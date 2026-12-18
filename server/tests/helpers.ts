@@ -94,3 +94,37 @@ export async function createEntry(user: TestUser, projectId: string, overrides: 
 export const fakeJpeg = (size = 64) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), randomBytes(size)]);
 export const fakePng = () =>
   Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), randomBytes(32)]);
+
+// The client invite code in the latest invite email to this address.
+export function lastInviteCode(email: string): string {
+  const mail = testMailer.sent.findLast((m) => m.to === email && m.subject.includes("invited you"));
+  const code = mail && /Your code: ([A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4})/.exec(mail.text)?.[1];
+  if (!code) throw new Error(`no invite code emailed to ${email}`);
+  return code;
+}
+
+// A manager invites a client by email; returns the code that was emailed.
+export async function inviteClient(manager: TestUser, projectId: string, name = "Chidi", email = `${name.toLowerCase()}@client.test`) {
+  const res = await manager.post(`/api/projects/${projectId}/invites`).send({ name, email });
+  if (res.status !== 201) throw new Error(`invite failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return lastInviteCode(email);
+}
+
+// Invites a new client and accepts in the app, as they would. Returns their helpers.
+export async function addClient(manager: TestUser, projectId: string, name = "Chidi"): Promise<TestUser> {
+  const email = `${name.toLowerCase()}@client.test`;
+  const code = await inviteClient(manager, projectId, name, email);
+  const res = await request(app).post("/api/client-invites/accept").send({ code, password: "password123" });
+  if (res.status !== 200 || !res.body.accessToken) throw new Error(`accept failed: ${res.status} ${JSON.stringify(res.body)}`);
+  const auth = (t: request.Test) => t.set("Authorization", `Bearer ${res.body.accessToken}`);
+  return {
+    user: res.body.user,
+    accessToken: res.body.accessToken,
+    refreshToken: res.body.refreshToken,
+    get: (url) => auth(request(app).get(url)),
+    post: (url) => auth(request(app).post(url)),
+    put: (url) => auth(request(app).put(url)),
+    patch: (url) => auth(request(app).patch(url)),
+    del: (url) => auth(request(app).delete(url)),
+  };
+}

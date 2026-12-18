@@ -1,11 +1,13 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useMemo, useState } from "react";
+import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
 import { InviteClient } from "../../../invite-client";
+import { api } from "../../../lib/api";
 import { formatDay } from "../../../lib/dates";
+import { useRemote } from "../../../lib/use-remote";
 import { localDate } from "../../../lib/media";
 import { SitePanel } from "../../../site-panel";
 import { stageName } from "../../../stage-summary";
@@ -25,6 +27,16 @@ export default function ProjectScreen() {
   const project = useLocalQuery((db) => getProject(db, id), [id]);
   const entries = useLocalQuery((db) => listEntries(db, id), [id]);
   const [refreshing, setRefreshing] = useState(false);
+  // How many queries are open, for the board's button. Offline it's just not shown.
+  const fetchQueries = useCallback(() => api<{ open: number }>(`/projects/${id}/queries`), [id]);
+  const queries = useRemote(fetchQueries, "");
+  // Again on coming back (from the queries, say), so the count is current.
+  const reloadQueries = queries.reload;
+  useFocusEffect(
+    useCallback(() => {
+      reloadQueries();
+    }, [reloadQueries]),
+  );
 
   // Group entries by site day, newest day first (the query already sorts them).
   const sections = useMemo(() => {
@@ -66,7 +78,7 @@ export default function ProjectScreen() {
             tintColor={colors.accent}
             onRefresh={async () => {
               setRefreshing(true);
-              await requestSync();
+              await Promise.all([requestSync(), queries.reload()]);
               setRefreshing(false);
             }}
           />
@@ -74,7 +86,7 @@ export default function ProjectScreen() {
         ListHeaderComponent={
           project && entries ? (
             <View>
-              <Board project={project} entries={entries} />
+              <Board project={project} entries={entries} openQueries={queries.data?.open ?? null} />
               <View style={styles.panels}>
                 <SyncBar />
                 <SitePanel project={project} />
@@ -107,6 +119,15 @@ export default function ProjectScreen() {
                 ? () => router.push({ pathname: "/project/[id]/entry", params: { id, entryId: item.id } })
                 : undefined
             }
+            onAsk={
+              isClient
+                ? () =>
+                    router.push({
+                      pathname: "/project/[id]/queries",
+                      params: { id, entryId: item.id, entryDate: formatDay(item.date) },
+                    })
+                : undefined
+            }
           />
         )}
       />
@@ -126,7 +147,7 @@ export default function ProjectScreen() {
 }
 
 // The dark header board: where the build stands, and the project's tools.
-function Board({ project, entries }: { project: ProjectRow; entries: EntryView[] }) {
+function Board({ project, entries, openQueries }: { project: ProjectRow; entries: EntryView[]; openQueries: number | null }) {
   const stages = stagesOf(project);
   const done = stages.filter((s) => s.completedAt).length;
   const current = currentStage(stages, entries);
@@ -134,7 +155,7 @@ function Board({ project, entries }: { project: ProjectRow; entries: EntryView[]
   const behind = progress?.kind === "in-progress" && progress.behindBy > 0;
   // "Day 10 of 14 · on track" → detail "Day 10 of 14", status "on track".
   const [detail, status] = progress ? splitProgress(progressText(progress)) : [null, null];
-  const go = (pathname: "/project/[id]/stages" | "/project/[id]/report") =>
+  const go = (pathname: "/project/[id]/stages" | "/project/[id]/report" | "/project/[id]/queries") =>
     router.push({ pathname, params: { id: project.id } });
 
   return (
@@ -169,6 +190,11 @@ function Board({ project, entries }: { project: ProjectRow; entries: EntryView[]
       <View style={styles.actions}>
         <Action icon="layers" label="Stages" onPress={() => go("/project/[id]/stages")} />
         <Action icon="file-text" label="Report" onPress={() => go("/project/[id]/report")} />
+        <Action
+          icon="message-circle"
+          label={openQueries ? `Queries (${openQueries})` : "Queries"}
+          onPress={() => go("/project/[id]/queries")}
+        />
       </View>
     </View>
   );
@@ -203,11 +229,13 @@ function EntryCard({
   site,
   stage,
   onPress,
+  onAsk,
 }: {
   entry: EntryView;
   site: Site | null;
   stage: string | null;
   onPress?: () => void;
+  onAsk?: () => void; // clients: ask the builder about this entry
 }) {
   const time = new Date(entry.recordedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const badge = entry.status === "synced" ? null : BADGES[entry.status];
@@ -250,12 +278,20 @@ function EntryCard({
           {entry.authorName} · {time}
           {entry.latitude !== null && entry.accuracyM !== null ? ` · ±${Math.round(entry.accuracyM)} m` : ""}
         </Text>
+        {onAsk && (
+          <Pressable accessibilityRole="button" onPress={onAsk} hitSlop={8} style={styles.ask}>
+            <Icon name="message-circle" size={14} color={colors.accent} />
+            <Text style={styles.askText}>Ask about this entry</Text>
+          </Pressable>
+        )}
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  ask: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", paddingTop: 4 },
+  askText: { fontSize: 14, fontWeight: "600", color: colors.accent },
   list: { width: "100%", maxWidth: 720, alignSelf: "center" },
   muted: { color: colors.muted, textAlign: "center" },
   board: {

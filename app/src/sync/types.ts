@@ -15,6 +15,8 @@ export type Stage = {
   // The newest sign-off or reopening (absent from servers before it was added).
   lastEvent?: { kind: "COMPLETED" | "REOPENED"; note: string; at: string; by: { id: string; name: string } } | null;
   eventCount?: number;
+  // Clients' approvals of the current sign-off (absent from servers before approvals).
+  approvals?: { by: { id: string; name: string }; at: string }[];
 };
 export type ServerProject = {
   id: string;
