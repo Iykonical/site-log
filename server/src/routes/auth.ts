@@ -4,6 +4,7 @@ import { prisma } from "../db.ts";
 import { checkPassword, DUMMY_HASH, hashPassword, hashRefreshToken } from "../lib/auth.ts";
 import { completeChallenge, decoyChallenge, resendChallenge, startChallenge } from "../lib/challenges.ts";
 import { finishChallenge, requiredTwoFactor, signInOrChallenge, type SignInResult } from "../lib/signin.ts";
+import { findInvite } from "../lib/firm-setup.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { endSession, rotateSession, startSession } from "../lib/sessions.ts";
 import { publicUserSelect } from "../lib/users.ts";
@@ -20,7 +21,11 @@ const signupSchema = z.object({
   name: z.string().trim().min(1).max(80),
   email,
   password: z.string().min(8, "must be at least 8 characters").max(72),
+  // The firm step chosen on the welcome screen; done once the email is confirmed.
+  firmName: z.string().trim().min(2).max(120).optional(),
+  inviteCode: z.string().max(40).optional(),
 });
+const firmCodeSchema = z.object({ code: z.string().max(40) });
 
 const loginSchema = z.object({ email, password: z.string().min(1).max(72) });
 const refreshSchema = z.object({ refreshToken: z.string().min(1).max(200) });
@@ -30,7 +35,9 @@ const resetSchema = codeSchema.extend({ password: signupSchema.shape.password })
 const twoFactorSchema = z.object({ enabled: z.boolean(), password: z.string().min(1).max(72) });
 
 // The phone gets both tokens in the body; the web page keeps the refresh token in a cookie.
-const appBody = (r: SignInResult) => ("challenge" in r ? r : { user: r.user, ...r.tokens });
+type Extra = { firm?: unknown; setupError?: string };
+const appBody = (r: SignInResult & Extra) =>
+  "challenge" in r ? r : { user: r.user, ...r.tokens, firm: r.firm, setupError: r.setupError };
 const webBody = (res: Response, r: SignInResult) =>
   "challenge" in r ? r : { user: r.user, ...webTokens(res, r.tokens) };
 
@@ -43,13 +50,24 @@ async function checkLogin(body: unknown) {
 }
 
 authRouter.post("/signup", async (req, res) => {
-  const { name, email, password } = parse(signupSchema, req.body);
+  const { name, email, password, firmName, inviteCode } = parse(signupSchema, req.body);
+  if (firmName && inviteCode) throw new HttpError(400, "Choose either a firm to create or a code to join with");
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new HttpError(409, "An account with that email already exists");
+  // A wrong code is caught before the account exists. It's used only once the email is
+  // confirmed, so a mistyped address can't spend someone's invite.
+  if (inviteCode) await findInvite(inviteCode);
 
   // The account exists from here, but signs in only once the emailed code is entered.
   const user = await prisma.user.create({ data: { name, email, passwordHash: await hashPassword(password) } });
-  res.status(201).json({ challenge: await startChallenge(user, "VERIFY_EMAIL") });
+  const setup = firmName ? { createFirm: firmName } : inviteCode ? { joinFirm: inviteCode } : undefined;
+  res.status(201).json({ challenge: await startChallenge(user, "VERIFY_EMAIL", setup) });
+});
+
+// Before signing up with an invite code: which firm and role it's for.
+authRouter.post("/firm-code", async (req, res) => {
+  const invite = await findInvite(parse(firmCodeSchema, req.body).code);
+  res.json({ firm: { name: invite.org.name }, role: invite.role });
 });
 
 // A session, or { challenge } when a code must be entered first (unconfirmed email, 2FA).

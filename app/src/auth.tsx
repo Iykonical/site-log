@@ -1,9 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, refreshSession, saveTokens, setSignedOutHandler } from "./lib/api";
 import { tokenStore } from "./lib/token-store";
-import type { Challenge, Tokens, User } from "./lib/types";
+import type { Challenge, Firm, Tokens, User } from "./lib/types";
 
-type SignIn = (Tokens & { user: User }) | { challenge: Challenge };
+// After confirming an email, the server also says how the firm step chosen at signup went.
+type SignIn = (Tokens & { user: User; firm?: Firm; setupError?: string }) | { challenge: Challenge };
+
+// The firm step chosen on the welcome screen, sent with signup.
+export type SignupSetup = { firmName?: string; inviteCode?: string };
+// Shown once on the home screen after signing up.
+export type Welcome = { firm?: Firm; setupError?: string };
 
 type AuthState =
   | { status: "loading" }
@@ -14,18 +20,21 @@ type AuthState =
 type AuthContextValue = AuthState & {
   // Each resolves to a challenge when an emailed code must be entered first, else null.
   login: (email: string, password: string) => Promise<Challenge | null>;
-  signup: (name: string, email: string, password: string) => Promise<Challenge | null>;
+  signup: (name: string, email: string, password: string, setup?: SignupSetup) => Promise<Challenge | null>;
   verifyCode: (challengeId: string, code: string) => Promise<void>;
   resendCode: (challengeId: string) => Promise<Challenge>;
   forgotPassword: (email: string) => Promise<Challenge>;
   resetPassword: (challengeId: string, code: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  welcome: Welcome | null;
+  clearWelcome: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: "loading" });
+  const [welcome, setWelcome] = useState<Welcome | null>(null);
 
   const signOutLocally = useCallback(async () => {
     await clearTokens();
@@ -51,8 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })().catch(() => setState({ status: "signedOut" }));
   }, [signOutLocally]);
 
-  const start = useCallback(async (res: Tokens & { user: User }) => {
+  const start = useCallback(async (res: Tokens & { user: User; firm?: Firm; setupError?: string }) => {
     await saveTokens(res);
+    if (res.firm || res.setupError) setWelcome({ firm: res.firm, setupError: res.setupError });
     await tokenStore.setUser(JSON.stringify(res.user));
     setState({ status: "signedIn", user: res.user, offline: false });
   }, []);
@@ -72,8 +82,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...state,
       login: async (email, password) =>
         signIn(await api<SignIn>("/auth/login", { method: "POST", body: { email, password }, auth: false })),
-      signup: async (name, email, password) =>
-        signIn(await api<SignIn>("/auth/signup", { method: "POST", body: { name, email, password }, auth: false })),
+      signup: async (name, email, password, setup = {}) =>
+        signIn(await api<SignIn>("/auth/signup", { method: "POST", body: { name, email, password, ...setup }, auth: false })),
       verifyCode: async (challengeId, code) => {
         await signIn(await api<SignIn>("/auth/challenge/verify", { method: "POST", body: { challengeId, code }, auth: false }));
       },
@@ -93,8 +103,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         await signOutLocally();
       },
+      welcome,
+      clearWelcome: () => setWelcome(null),
     }),
-    [state, signIn, signOutLocally],
+    [state, signIn, signOutLocally, welcome],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

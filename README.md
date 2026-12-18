@@ -19,6 +19,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 
 - Sign up and log in; the session survives app restarts and refreshes itself
 - **Email codes:** a 6-digit code by email confirms the address at signup and resets a forgotten password (app and client web page)
+- **Welcome screen:** new people first choose "We're a building firm", "I'm joining my firm" (invite code, checked before the account is made) or "I work on my own", so firm staff don't end up with personal accounts
 - **Firms:** a building firm signs up with an owner, invites staff (admin, manager, supervisor) with one-time codes, and chooses who works on which project. Owners and admins see and manage every project of the firm; removing someone takes them off all of its projects
 - **Sign-in codes (2FA) by email:** required for firm owners and admins, optional for everyone else
 - Projects with managers, supervisors and read-only clients
@@ -93,9 +94,10 @@ All routes are under `/api`. Except the sign-in routes under `/auth`, requests n
 
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/auth/signup` | Create account → `{ challenge }`: a code is emailed to confirm the address |
+| POST | `/auth/signup` | Create account → `{ challenge }`: a code is emailed to confirm the address. Optional `firmName` (set up a firm) or `inviteCode` (join one), done once the email is confirmed |
+| POST | `/auth/firm-code` | `{ code }` → the firm and role an invite code is for, before signing up |
 | POST | `/auth/login` | Log in → user, access token, refresh token; or `{ challenge }` when a code is needed (unconfirmed email, 2FA) |
-| POST | `/auth/challenge/verify` | `{ challengeId, code }` → user and tokens (`/auth/web/challenge/verify` sets the web cookie instead) |
+| POST | `/auth/challenge/verify` | `{ challengeId, code }` → user and tokens, plus `firm` or `setupError` after a signup with a firm step (`/auth/web/challenge/verify` sets the web cookie instead) |
 | POST | `/auth/challenge/resend` | `{ challengeId }` → a new code (once a minute, 3 resends) |
 | POST | `/auth/password/forgot` | `{ email }` → `{ challenge }`, the same answer whether or not the account exists |
 | POST | `/auth/password/reset` | `{ challengeId, code, password }` → new password; signs out every device |

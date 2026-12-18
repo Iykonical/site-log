@@ -71,13 +71,17 @@ const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 
 // Starts a challenge and emails its code. Earlier open challenges of the same purpose
 // for this user are closed, so only the newest code works.
-export async function startChallenge(user: { id: string; email: string }, purpose: ChallengePurpose): Promise<ChallengeJson> {
+export async function startChallenge(
+  user: { id: string; email: string },
+  purpose: ChallengePurpose,
+  setup?: { createFirm: string } | { joinFirm: string },
+): Promise<ChallengeJson> {
   const id = randomUUID();
   const code = newCode();
   const expiresAt = new Date(Date.now() + CODE_MINUTES * 60_000);
   await prisma.$transaction([
     prisma.authChallenge.updateMany({ where: { userId: user.id, purpose, usedAt: null }, data: { usedAt: new Date() } }),
-    prisma.authChallenge.create({ data: { id, userId: user.id, purpose, codeHash: hashCode(id, code), expiresAt } }),
+    prisma.authChallenge.create({ data: { id, userId: user.id, purpose, codeHash: hashCode(id, code), expiresAt, setup } }),
   ]);
   await deliver(user.email, purpose, code, id);
   return json(id, purpose, user.email, expiresAt);

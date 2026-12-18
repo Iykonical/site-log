@@ -36,7 +36,8 @@ function RootStack() {
         contentStyle: { backgroundColor: colors.bg },
       }}
     >
-      <Stack.Protected guard={signedIn}>
+      {/* Signed out, the app opens on the welcome screen's "how will you use Site Log?" */}
+      <Stack.Protected guard={signedIn} redirectTo={{ name: "welcome" }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="account" options={{ title: "Account" }} />
         <Stack.Screen name="firm" options={{ title: "Staff" }} />
@@ -47,7 +48,8 @@ function RootStack() {
         <Stack.Screen name="project/[id]/stage" options={{ title: "" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
-        <Stack.Screen name="login" options={{ headerShown: false }} />
+        <Stack.Screen name="welcome" options={{ headerShown: false }} />
+        <Stack.Screen name="login" options={{ title: "" }} />
         <Stack.Screen name="signup" options={{ title: "Create account" }} />
         <Stack.Screen name="verify" options={{ title: "" }} />
         <Stack.Screen name="forgot" options={{ title: "Reset password" }} />

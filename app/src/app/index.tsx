@@ -1,11 +1,14 @@
 import { router } from "expo-router";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useUser } from "../auth";
+import { useAuth, useUser, type Welcome } from "../auth";
 import { api, errorMessage, isOffline } from "../lib/api";
 import { localDate } from "../lib/media";
 import { relativeDay } from "../lib/dates";
+import { FIRM_ROLES } from "../lib/firm";
+import type { Firm } from "../lib/types";
+import { useRemote } from "../lib/use-remote";
 import { SyncChip } from "../sync-bar";
 import { useLocalQuery, useSyncStatus } from "../sync/local";
 import { currentStage, progressText, stageProgress } from "../sync/stage-progress";
@@ -24,7 +27,14 @@ export default function ProjectsScreen() {
   const [creating, setCreating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const firm = projects?.find((p) => p.firm)?.firm ?? null;
+  const { welcome, clearWelcome } = useAuth();
+  // The firm from the server, so staff with no projects yet still see it; offline, the
+  // name stored with the projects.
+  const fetchFirm = useCallback(() => api<{ firm: Firm | null }>("/firms/mine"), []);
+  const myFirm = useRemote(fetchFirm, "").data?.firm;
+  const firm = myFirm?.name ?? projects?.find((p) => p.firm)?.firm ?? null;
+  // Supervisors in a firm log on the firm's projects; they don't create their own.
+  const canCreate = myFirm?.role !== "SUPERVISOR";
   const firstLoad = projects?.length === 0 && sync.lastSyncedAt === null && sync.state === "syncing";
 
   const header = (
@@ -49,9 +59,10 @@ export default function ProjectsScreen() {
         {firm && <Text style={styles.firm}>{firm}</Text>}
         <SyncChip />
       </View>
+      {welcome && <WelcomeNote welcome={welcome} onDismiss={clearWelcome} />}
       <View style={styles.listHead}>
         <Text style={styles.sectionTitle}>Your projects</Text>
-        {!creating && (
+        {!creating && canCreate && (
           <Button title="New project" icon="plus" variant="ghost" onPress={() => setCreating(true)} style={{ paddingHorizontal: 4 }} />
         )}
       </View>
@@ -81,15 +92,77 @@ export default function ProjectsScreen() {
         projects === undefined || firstLoad ? (
           <ActivityIndicator color={colors.accent} style={{ marginTop: 32 }} />
         ) : creating ? undefined : (
-          <EmptyState
-            icon="home"
-            title="Start your first project"
-            body="Create a project for a site you run. Joining a firm or someone else's site? Ask them to add you, or enter your firm's code under Account."
-            action={<Button title="New project" icon="plus" onPress={() => setCreating(true)} />}
-          />
+          <NoProjects firm={myFirm ?? null} onCreate={() => setCreating(true)} />
         )
       }
       renderItem={({ item }) => <ProjectCard project={item} days={days ?? []} />}
+    />
+  );
+}
+
+// Once, after signing up: how the firm step chosen on the welcome screen went.
+function WelcomeNote({ welcome, onDismiss }: { welcome: Welcome; onDismiss: () => void }) {
+  const { firm, setupError } = welcome;
+  const text = setupError
+    ? `Your account is ready, but you're not in the firm yet: ${setupError} Enter a new code under Account.`
+    : firm?.role === "OWNER"
+      ? `${firm.name} is set up and you're its owner. Next, invite your staff and create your sites.`
+      : firm
+        ? `You've joined ${firm.name} as ${FIRM_ROLES[firm.role]}.`
+        : "";
+  return (
+    <View style={styles.welcome}>
+      <Banner kind={setupError ? "warn" : "success"}>{text}</Banner>
+      <View style={styles.welcomeActions}>
+        {setupError && <Button title="Enter a code" variant="secondary" onPress={() => router.push("/account")} />}
+        <Button title="OK" variant="ghost" onPress={onDismiss} />
+      </View>
+    </View>
+  );
+}
+
+const openStaff = (firm: Firm) =>
+  router.push({ pathname: "/firm", params: { id: firm.id, name: firm.name, role: firm.role } });
+
+// What to do next when there are no projects, by where the person stands.
+function NoProjects({ firm, onCreate }: { firm: Firm | null; onCreate: () => void }) {
+  if (firm?.role === "SUPERVISOR") {
+    return (
+      <EmptyState
+        icon="clock"
+        title="Waiting for your first site"
+        body={`An owner or admin of ${firm.name} will add you to the sites you work on. Pull down to refresh.`}
+      />
+    );
+  }
+  if (firm) {
+    return (
+      <EmptyState
+        icon="home"
+        title="Create your firm's first project"
+        body={`Projects you create belong to ${firm.name}, so the firm's owner and admins can see them.`}
+        action={
+          <View style={styles.emptyActions}>
+            <Button title="New project" icon="plus" onPress={onCreate} />
+            {(firm.role === "OWNER" || firm.role === "ADMIN") && (
+              <Button title="Invite staff" icon="users" variant="secondary" onPress={() => openStaff(firm)} />
+            )}
+          </View>
+        }
+      />
+    );
+  }
+  return (
+    <EmptyState
+      icon="home"
+      title="Start your first project"
+      body="Create a project for a site you run. Working for a building firm? Join it with your invite code first, so your sites belong to the firm."
+      action={
+        <View style={styles.emptyActions}>
+          <Button title="New project" icon="plus" onPress={onCreate} />
+          <Button title="Join or set up a firm" icon="briefcase" variant="secondary" onPress={() => router.push("/account")} />
+        </View>
+      }
     />
   );
 }
@@ -224,6 +297,9 @@ const styles = StyleSheet.create({
   },
   greeting: { color: colors.inkText, fontSize: 26, fontWeight: "800" },
   firm: { color: colors.accentBright, fontSize: 15, fontWeight: "700" },
+  welcome: { paddingHorizontal: 16, paddingTop: 16, gap: 8 },
+  welcomeActions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  emptyActions: { gap: 10, alignSelf: "stretch" },
   listHead: {
     flexDirection: "row",
     alignItems: "center",

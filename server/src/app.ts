@@ -59,6 +59,7 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     app.use("/api/auth/web/challenge", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
     app.use("/api/auth/password", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
     app.use("/api/firms/join", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
+    app.use("/api/auth/firm-code", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
   }
 
   app.get("/api/health", (_req, res) => {

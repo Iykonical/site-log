@@ -1,4 +1,4 @@
-import { Link } from "expo-router";
+import { Link, router } from "expo-router";
 import { useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../auth";
@@ -67,9 +67,14 @@ export default function LoginScreen() {
             <Link href="/forgot" style={styles.link}>
               Forgot password?
             </Link>
-            <Link href="/signup" style={styles.link}>
+            {/* Back to the welcome choices underneath, rather than a second copy of them. */}
+            <Text
+              style={styles.link}
+              accessibilityRole="link"
+              onPress={() => (router.canGoBack() ? router.back() : router.replace("/welcome"))}
+            >
               Create an account
-            </Link>
+            </Text>
           </View>
         </View>
       </ScrollView>

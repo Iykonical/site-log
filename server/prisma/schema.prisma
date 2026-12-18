@@ -272,6 +272,8 @@ model AuthChallenge {
   purpose    ChallengePurpose
   codeHash   String
   attempts   Int              @default(0) // wrong codes entered
+  // What to do once the email is confirmed: { createFirm: name } or { joinFirm: code }.
+  setup      Json?
   sends      Int              @default(1)
   lastSentAt DateTime         @default(now())
   expiresAt  DateTime
