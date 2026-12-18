@@ -286,11 +286,67 @@ export function ProgressBar({ value, dark }: { value: number; dark?: boolean }) 
   );
 }
 
-// The brand mark: a clipboard on a safety-orange tile.
-export function BrandMark({ size = 44 }: { size?: number }) {
+// The Site Log logo: a map pin (the site) holding a check (the record of it), on the orange
+// tile. Same geometry as scripts/make-icons.mjs and assets/logo/*.svg, in a 100-unit box:
+// pin circle at (50, 42) r 27 with its point r·√2 below, a white disc r 16.5, and the check
+// 43,42.5 → 48.5,48 → 57.5,37. The tile shows the mark at 80%, centred 4 units low.
+export function BrandMark({ size = 44, tile = true }: { size?: number; tile?: boolean }) {
+  const k = tile ? 0.8 : 1;
+  const u = (n: number) => (n / 100) * size; // units → px
+  const x = (mx: number) => u(50 + (mx - 50) * k);
+  const y = (my: number) => u(50 + (my - (tile ? 46 : 50)) * k);
+  const pin = u(54 * k);
+  const disc = u(33 * k);
+  const bar = u(6 * k);
+  // One stroke of the check, from a to b: a bar with round ends, turned to its angle.
+  const stroke = (ax: number, ay: number, bx: number, by: number): ViewStyle => {
+    const len = Math.hypot(x(bx) - x(ax), y(by) - y(ay)) + bar;
+    const angle = Math.atan2(y(by) - y(ay), x(bx) - x(ax));
+    return {
+      position: "absolute",
+      width: len,
+      height: bar,
+      borderRadius: bar / 2,
+      backgroundColor: colors.accentFill,
+      left: (x(ax) + x(bx)) / 2 - len / 2,
+      top: (y(ay) + y(by)) / 2 - bar / 2,
+      transform: [{ rotate: `${angle}rad` }],
+    };
+  };
   return (
-    <View style={[styles.mark, { width: size, height: size, borderRadius: size * 0.28 }]}>
-      <Icon name="clipboard" size={size * 0.52} color={colors.onAccent} />
+    <View
+      accessibilityRole="image"
+      accessibilityLabel="Site Log"
+      style={[{ width: size, height: size }, tile && { backgroundColor: colors.accentFill, borderRadius: size * 0.24 }]}
+    >
+      {/* A square with three round corners, turned 45° so the sharp one points down. */}
+      <View
+        style={{
+          position: "absolute",
+          width: pin,
+          height: pin,
+          left: x(50) - pin / 2,
+          top: y(42) - pin / 2,
+          backgroundColor: colors.ink,
+          borderTopLeftRadius: pin / 2,
+          borderTopRightRadius: pin / 2,
+          borderBottomLeftRadius: pin / 2,
+          transform: [{ rotate: "45deg" }],
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          width: disc,
+          height: disc,
+          borderRadius: disc / 2,
+          left: x(50) - disc / 2,
+          top: y(42) - disc / 2,
+          backgroundColor: "#FFFFFF",
+        }}
+      />
+      <View style={stroke(43, 42.5, 48.5, 48)} />
+      <View style={stroke(48.5, 48, 57.5, 37)} />
     </View>
   );
 }
@@ -363,5 +419,4 @@ const styles = StyleSheet.create({
   centered: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 },
   track: { height: 6, borderRadius: 3, backgroundColor: colors.sunken, overflow: "hidden" },
   bar: { height: 6, borderRadius: 3 },
-  mark: { backgroundColor: colors.accentFill, alignItems: "center", justifyContent: "center" },
 });

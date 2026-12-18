@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Site Log">
+  <rect width="100" height="100" rx="24" fill="#F28C28"/>
+  <g transform="translate(50 50) scale(0.8) translate(-50 -46)">
+    <path fill="#1F242B" d="M30.908 61.092A27 27 0 1 1 69.092 61.092L50 80.184Z"/>
+    <circle cx="50" cy="42" r="16.5" fill="#FFFFFF"/>
+    <polyline points="43,42.5 48.5,48 57.5,37" fill="none" stroke="#F28C28" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

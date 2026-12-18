@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 100" role="img" aria-label="Site Log: Build it. Log it. Prove it.">
+  <rect width="100" height="100" rx="24" fill="#F28C28"/>
+  <g transform="translate(50 50) scale(0.8) translate(-50 -46)">
+    <path fill="#1F242B" d="M30.908 61.092A27 27 0 1 1 69.092 61.092L50 80.184Z"/>
+    <circle cx="50" cy="42" r="16.5" fill="#FFFFFF"/>
+    <polyline points="43,42.5 48.5,48 57.5,37" fill="none" stroke="#F28C28" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="122" y="56" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#1F242B">Site Log</text>
+  <text x="124" y="84" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#A94C00">Build it. Log it. Prove it.</text>
+</svg>

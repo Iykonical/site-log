@@ -1,5 +1,7 @@
 # Site Log
 
+<img src="app/assets/logo/site-log-wordmark.svg" alt="Site Log: Build it. Log it. Prove it." width="360" />
+
 An offline-first app for logging daily progress on construction sites. Supervisors record notes, photos and GPS location on their phones, even with no signal; entries sync to the server when the phone reconnects, and managers see every site's progress.
 
 **Status:** All 4 milestones built. Live deployment and the Android APK: see [DEPLOY.md](DEPLOY.md).
@@ -19,6 +21,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 
 - Sign up and log in; the session survives app restarts and refreshes itself
 - **Email codes:** a 6-digit code by email confirms the address at signup and resets a forgotten password (app and client web page)
+- **Opening:** the logo and tagline while the app checks the saved sign-in, then (first time on a phone only) a five-slide feature tour with Skip, then the welcome choices. The logo's icons are drawn by `app/scripts/make-icons.mjs`; vector masters are in `app/assets/logo/`
 - **Welcome screen:** new people first choose "We're a building firm", "I'm joining my firm" (invite code, checked before the account is made) or "I work on my own", so firm staff don't end up with personal accounts
 - **Firms:** a building firm signs up with an owner, invites staff (admin, manager, supervisor) with one-time codes, and chooses who works on which project. Owners and admins see and manage every project of the firm; removing someone takes them off all of its projects
 - **Sign-in codes (2FA) by email:** required for firm owners and admins, optional for everyone else

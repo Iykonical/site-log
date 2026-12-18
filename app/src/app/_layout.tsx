@@ -1,13 +1,20 @@
 import { Stack } from "expo-router";
-import { ActivityIndicator } from "react-native";
+import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "../auth";
+import { Intro } from "../intro";
+import { OnboardingProvider, useOnboarding } from "../lib/onboarding";
 import { LocalDataProvider } from "../sync/local";
-import { Centered, colors } from "../ui";
+import { colors } from "../ui";
+
+// The logo screen stays at least this long, so it reads as an opening, not a flicker.
+const INTRO_MS = 1400;
 
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <RootStack />
+      <OnboardingProvider>
+        <RootStack />
+      </OnboardingProvider>
     </AuthProvider>
   );
 }
@@ -16,13 +23,14 @@ export default function RootLayout() {
 // signed-out users to the login screen and signed-in users away from it.
 function RootStack() {
   const auth = useAuth();
-  if (auth.status === "loading") {
-    return (
-      <Centered>
-        <ActivityIndicator color={colors.accent} />
-      </Centered>
-    );
-  }
+  const { onboarded } = useOnboarding();
+  const [introShown, setIntroShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setIntroShown(true), INTRO_MS);
+    return () => clearTimeout(t);
+  }, []);
+  // The logo screen covers checking the saved sign-in, which happens on every launch.
+  if (auth.status === "loading" || onboarded === null || !introShown) return <Intro />;
   const signedIn = auth.status === "signedIn";
 
   const stack = (
@@ -36,8 +44,9 @@ function RootStack() {
         contentStyle: { backgroundColor: colors.bg },
       }}
     >
-      {/* Signed out, the app opens on the welcome screen's "how will you use Site Log?" */}
-      <Stack.Protected guard={signedIn} redirectTo={{ name: "welcome" }}>
+      {/* Signed out: the feature carousel the first time on this phone, then the welcome
+          screen's "how will you use Site Log?" */}
+      <Stack.Protected guard={signedIn} redirectTo={{ name: onboarded ? "welcome" : "onboarding" }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="account" options={{ title: "Account" }} />
         <Stack.Screen name="firm" options={{ title: "Staff" }} />
@@ -48,6 +57,7 @@ function RootStack() {
         <Stack.Screen name="project/[id]/stage" options={{ title: "" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>
+        <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="welcome" options={{ headerShown: false }} />
         <Stack.Screen name="login" options={{ title: "" }} />
         <Stack.Screen name="signup" options={{ title: "Create account" }} />
