@@ -57,7 +57,7 @@ export default function VerifyScreen() {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Stack.Screen options={{ title: "" }} />
       <View style={styles.iconWrap}>
         <Icon name="mail" size={26} color={colors.accent} />

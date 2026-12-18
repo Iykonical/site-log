@@ -79,7 +79,7 @@ export default function SignupScreen() {
   const needsCode = path === "join" && !checked;
 
   return (
-    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Stack.Screen options={{ title: text.title }} />
       <Text style={styles.lead}>{text.lead}</Text>
       {error && <Banner>{error}</Banner>}

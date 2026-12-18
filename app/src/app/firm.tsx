@@ -33,6 +33,8 @@ export default function FirmScreen() {
   return (
     <ScrollView
       contentContainerStyle={styles.page}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

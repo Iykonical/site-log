@@ -56,7 +56,7 @@ export default function ForgotScreen() {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       {error && <Banner>{error}</Banner>}
       {!challenge ? (
         <>

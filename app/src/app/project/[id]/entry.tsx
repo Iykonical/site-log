@@ -213,6 +213,7 @@ function EntryForm({
     <ScrollView
       contentContainerStyle={styles.form}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
     >
       <Stack.Screen
         options={{ title: existing ? "Edit entry" : "New entry" }}

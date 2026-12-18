@@ -93,6 +93,7 @@ export default function StageScreen() {
     <ScrollView
       contentContainerStyle={styles.page}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
     >
       <Stack.Screen options={{ title: stage.name }} />
       {error && <Banner>{error}</Banner>}

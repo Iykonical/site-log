@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { setStatusBarStyle } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "../auth";
 import { Intro } from "../intro";
@@ -29,8 +30,14 @@ function RootStack() {
     const t = setTimeout(() => setIntroShown(true), INTRO_MS);
     return () => clearTimeout(t);
   }, []);
+  const opening = auth.status === "loading" || onboarded === null || !introShown;
+  // Dark clock and battery on the light screens once the logo screen is gone. The app has no
+  // dark design, so app.json pins it to light mode; the home screen's dark header sets its own.
+  useEffect(() => {
+    if (!opening) setStatusBarStyle("dark");
+  }, [opening]);
   // The logo screen covers checking the saved sign-in, which happens on every launch.
-  if (auth.status === "loading" || onboarded === null || !introShown) return <Intro />;
+  if (opening) return <Intro />;
   const signedIn = auth.status === "signedIn";
 
   const stack = (

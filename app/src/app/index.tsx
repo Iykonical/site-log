@@ -1,4 +1,5 @@
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
+import { setStatusBarStyle } from "expo-status-bar";
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,6 +29,13 @@ export default function ProjectsScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const { welcome, clearWelcome } = useAuth();
+  // The dark header runs under the status bar: light icons here, dark again elsewhere.
+  useFocusEffect(
+    useCallback(() => {
+      setStatusBarStyle("light");
+      return () => setStatusBarStyle("dark");
+    }, []),
+  );
   // The firm from the server, so staff with no projects yet still see it; offline, the
   // name stored with the projects.
   const fetchFirm = useCallback(() => api<{ firm: Firm | null }>("/firms/mine"), []);
@@ -76,6 +84,8 @@ export default function ProjectsScreen() {
       keyExtractor={(p) => p.id}
       style={{ backgroundColor: colors.bg }}
       contentContainerStyle={styles.list}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

@@ -45,7 +45,7 @@ export default function StagesScreen() {
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.page}>
+    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={styles.summary}>
         <Text
           style={styles.summaryText}

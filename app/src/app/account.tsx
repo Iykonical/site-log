@@ -26,7 +26,7 @@ export default function AccountScreen() {
   const { data, error, reload: load, setData } = useRemote(fetcher, "You're offline. Firm and security settings need a connection.");
 
   return (
-    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <Card style={styles.me}>
         <View style={styles.avatar}>
           <Text style={styles.avatarText}>{initials(user.name)}</Text>
