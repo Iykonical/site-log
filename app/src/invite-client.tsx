@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Share, StyleSheet, Text, View } from "react-native";
 import { api, isOffline } from "./lib/api";
 import { API_URL } from "./lib/config";
 import type { ProjectRow } from "./sync/types";
-import { Banner, Button, colors } from "./ui";
+import { Banner, Button, Card, colors, Row, shadow } from "./ui";
 
 type InviteResponse = { invite: { path: string; expiresAt: string } };
 
@@ -19,13 +19,14 @@ export function InviteClient({ project }: { project: ProjectRow }) {
 
   if (!open) {
     return (
-      <Pressable
-        onPress={() => setOpen(true)}
-        accessibilityRole="button"
-        hitSlop={8}
-      >
-        <Text style={styles.link}>Invite a client to follow this project</Text>
-      </Pressable>
+      <Card style={styles.rowCard}>
+        <Row
+          icon="user-plus"
+          title="Invite a client"
+          detail="They follow progress here and get a weekly email"
+          onPress={() => setOpen(true)}
+        />
+      </Card>
     );
   }
 
@@ -112,15 +113,8 @@ export function InviteClient({ project }: { project: ProjectRow }) {
 }
 
 const styles = StyleSheet.create({
-  link: { color: colors.accent, fontWeight: "600", fontSize: 13 },
-  panel: {
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
-  },
+  rowCard: { padding: 0, overflow: "hidden" },
+  panel: { backgroundColor: colors.card, borderRadius: 16, padding: 16, gap: 10, ...shadow },
   title: { fontSize: 15, fontWeight: "700", color: colors.text },
   muted: { color: colors.muted, fontSize: 13 },
   linkText: {

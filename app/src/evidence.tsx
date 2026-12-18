@@ -1,28 +1,30 @@
 import { StyleSheet, Text, View } from "react-native";
 import { checkSite, formatDistance } from "./sync/site-check";
 import type { EntryRow, Site } from "./sync/types";
-import { colors } from "./ui";
+import { colors, Pill, type IconName } from "./ui";
 
 // Warnings a reader should see next to an entry. Shown, never blocking: a site manager
 // with a weak signal must still be able to log, and the reader judges the warning.
 export function evidenceWarnings(entry: EntryRow, site: Site | null): string[] {
-  const warnings: string[] = [];
-  if (entry.mockedLocation) warnings.push("Fake GPS: the phone reported its location as simulated");
+  return warningItems(entry, site).map((w) => w.text);
+}
+
+function warningItems(entry: EntryRow, site: Site | null): { text: string; icon: IconName }[] {
+  const warnings: { text: string; icon: IconName }[] = [];
+  if (entry.mockedLocation) warnings.push({ text: "Fake GPS: the phone reported its location as simulated", icon: "alert-octagon" });
   const check = checkSite(entry, site);
-  if (check.kind === "off-site") warnings.push(`Logged ${formatDistance(check.distanceM)} from the site`);
-  if (check.kind === "no-location") warnings.push("No location recorded");
+  if (check.kind === "off-site") warnings.push({ text: `Logged ${formatDistance(check.distanceM)} from the site`, icon: "map-pin" });
+  if (check.kind === "no-location") warnings.push({ text: "No location recorded", icon: "map-pin" });
   return warnings;
 }
 
 export function EvidenceWarnings({ entry, site }: { entry: EntryRow; site: Site | null }) {
-  const warnings = evidenceWarnings(entry, site);
+  const warnings = warningItems(entry, site);
   if (warnings.length === 0) return null;
   return (
-    <View style={styles.box}>
+    <View style={styles.pills}>
       {warnings.map((w) => (
-        <Text key={w} style={styles.warning}>
-          ⚠ {w}
-        </Text>
+        <Pill key={w.text} label={w.text} tone="warn" icon={w.icon} />
       ))}
     </View>
   );
@@ -45,7 +47,6 @@ export function EvidenceTimes({ entry }: { entry: EntryRow }) {
 }
 
 const styles = StyleSheet.create({
-  box: { backgroundColor: colors.warnBg, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10, gap: 2 },
-  warning: { color: colors.warn, fontSize: 13, fontWeight: "600" },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   time: { color: colors.muted, fontSize: 13 },
 });

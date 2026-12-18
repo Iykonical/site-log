@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useUser } from "../../../auth";
 import { EvidenceTimes, EvidenceWarnings } from "../../../evidence";
+import { formatDay } from "../../../lib/dates";
 import {
   getLocation,
   localDate,
@@ -287,7 +288,9 @@ function EntryForm({
               accessibilityLabel="Previous day"
             />
             <Text style={styles.day}>
-              {date === localDate() ? `Today, ${date}` : date}
+              {formatDay(date) === "Today" || formatDay(date) === "Yesterday"
+                ? `${formatDay(date)} · ${new Date(`${date}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" })}`
+                : formatDay(date)}
             </Text>
             <DayButton
               label="›"
@@ -359,6 +362,7 @@ function EntryForm({
             )}
             <Button
               title="Take photo"
+              icon="camera"
               variant="secondary"
               onPress={addPhoto}
               disabled={busy}
@@ -379,6 +383,7 @@ function EntryForm({
 
           <Button
             title="Save entry"
+            icon="check"
             onPress={save}
             disabled={busy || !note.trim()}
           />

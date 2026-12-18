@@ -29,12 +29,17 @@ function RootStack() {
     <Stack
       screenOptions={{
         headerTintColor: colors.text,
-        headerStyle: { backgroundColor: colors.card },
+        headerStyle: { backgroundColor: colors.bg },
+        headerShadowVisible: false,
+        headerTitleStyle: { fontWeight: "700" },
+        headerBackButtonDisplayMode: "minimal",
         contentStyle: { backgroundColor: colors.bg },
       }}
     >
       <Stack.Protected guard={signedIn}>
-        <Stack.Screen name="index" options={{ title: "Projects" }} />
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="account" options={{ title: "Account" }} />
+        <Stack.Screen name="firm" options={{ title: "Staff" }} />
         <Stack.Screen name="project/[id]/index" options={{ title: "" }} />
         <Stack.Screen name="project/[id]/entry" options={{ title: "New entry", presentation: "modal" }} />
         <Stack.Screen name="project/[id]/report" options={{ title: "Progress report" }} />
@@ -44,6 +49,8 @@ function RootStack() {
       <Stack.Protected guard={!signedIn}>
         <Stack.Screen name="login" options={{ headerShown: false }} />
         <Stack.Screen name="signup" options={{ title: "Create account" }} />
+        <Stack.Screen name="verify" options={{ title: "" }} />
+        <Stack.Screen name="forgot" options={{ title: "Reset password" }} />
       </Stack.Protected>
     </Stack>
   );

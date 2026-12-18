@@ -36,12 +36,33 @@ export async function wipeLocalData(db: Db) {
 
 // ---- Projects ------------------------------------------------------------------
 
+export type ProjectListItem = ProjectRow & {
+  entryCount: number;
+  pendingCount: number;
+  lastEntryAt: string | null;
+  // The newest photo, for the project's card (a local file if taken on this phone).
+  coverPhotoId: string | null;
+  coverLocalUri: string | null;
+};
+
 export function listProjects(db: Db) {
-  return db.all<ProjectRow & { entryCount: number; pendingCount: number }>(`
+  const cover = `FROM photos ph JOIN entries e ON e.id = ph.entryId
+    WHERE e.projectId = p.id AND e.deleted = 0 ORDER BY e.recordedAt DESC, ph.position LIMIT 1`;
+  return db.all<ProjectListItem>(`
     SELECT p.*,
       (SELECT COUNT(*) FROM entries e WHERE e.projectId = p.id AND e.deleted = 0) AS entryCount,
-      (SELECT COUNT(DISTINCT o.entryId) FROM outbox o WHERE o.projectId = p.id) AS pendingCount
+      (SELECT COUNT(DISTINCT o.entryId) FROM outbox o WHERE o.projectId = p.id) AS pendingCount,
+      (SELECT MAX(e.recordedAt) FROM entries e WHERE e.projectId = p.id AND e.deleted = 0) AS lastEntryAt,
+      (SELECT ph.id ${cover}) AS coverPhotoId,
+      (SELECT ph.localUri ${cover}) AS coverLocalUri
     FROM projects p ORDER BY p.position`);
+}
+
+// Every live entry's project, day and stage: enough to place each project's current stage.
+export function listEntryDays(db: Db) {
+  return db.all<{ projectId: string; date: string; stageId: string | null }>(
+    "SELECT projectId, date, stageId FROM entries WHERE deleted = 0",
+  );
 }
 
 export function getProject(db: Db, id: string) {
@@ -69,11 +90,12 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
     }
     for (const [position, p] of projects.entries()) {
       await tx.run(
-        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM, stagesJson)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM, stagesJson, firm)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, address = excluded.address,
            role = excluded.role, position = excluded.position, siteLatitude = excluded.siteLatitude,
-           siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM, stagesJson = excluded.stagesJson`,
+           siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM, stagesJson = excluded.stagesJson,
+           firm = excluded.firm`,
         [
           p.id,
           p.name,
@@ -84,6 +106,7 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
           p.site?.longitude ?? null,
           p.site?.radiusM ?? null,
           JSON.stringify(p.stages ?? []),
+          p.firm ?? null,
         ],
       );
     }

@@ -4,7 +4,7 @@ import { api, isOffline } from "./lib/api";
 import { getLocation } from "./lib/media";
 import { requestSync } from "./sync/sync-service";
 import { siteOf, type ProjectRow } from "./sync/types";
-import { Banner, Button, colors } from "./ui";
+import { Banner, Button, Card, colors, Row, shadow } from "./ui";
 
 const RADII = [100, 150, 300, 500];
 // A fix worse than this can't place the site usefully.
@@ -51,14 +51,14 @@ export function SitePanel({ project }: { project: ProjectRow }) {
 
   if (site && !editing) {
     return (
-      <View style={styles.row}>
-        <Text style={styles.muted}>{`Site location set · entries more than ${site.radiusM} m away are flagged`}</Text>
-        {isManager && (
-          <Pressable onPress={() => setEditing(true)} accessibilityRole="button" hitSlop={8}>
-            <Text style={styles.link}>Change</Text>
-          </Pressable>
-        )}
-      </View>
+      <Card style={styles.rowCard}>
+        <Row
+          icon="map-pin"
+          title="Site location set"
+          detail={`Entries more than ${site.radiusM} m away are flagged`}
+          onPress={isManager ? () => setEditing(true) : undefined}
+        />
+      </Card>
     );
   }
 
@@ -89,10 +89,9 @@ export function SitePanel({ project }: { project: ProjectRow }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  rowCard: { padding: 0, overflow: "hidden" },
   muted: { color: colors.muted, fontSize: 13, flexShrink: 1 },
-  link: { color: colors.accent, fontWeight: "600" },
-  panel: { backgroundColor: colors.card, borderRadius: 12, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 10 },
+  panel: { backgroundColor: colors.card, borderRadius: 16, padding: 16, gap: 10, ...shadow },
   title: { fontSize: 15, fontWeight: "700", color: colors.text },
   radii: { flexDirection: "row", gap: 8 },
   radius: {
@@ -104,7 +103,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.bg,
   },
-  radiusOn: { borderColor: colors.accent, backgroundColor: colors.warnBg },
+  radiusOn: { borderColor: colors.accent, backgroundColor: colors.accentBg },
   radiusText: { color: colors.text },
   radiusTextOn: { color: colors.accent, fontWeight: "700" },
 });

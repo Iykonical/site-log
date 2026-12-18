@@ -88,6 +88,9 @@ const MIGRATIONS: string[] = [
   `
     ALTER TABLE projects ADD COLUMN stagesJson TEXT NOT NULL DEFAULT '[]';
     ALTER TABLE entries ADD COLUMN stageId TEXT;`,
+  // 4: the firm a project belongs to (its name), shown on the projects screen.
+  `
+    ALTER TABLE projects ADD COLUMN firm TEXT;`,
 ];
 
 // `target` is for tests that need a phone stuck on an older version.

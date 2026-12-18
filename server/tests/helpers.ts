@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import request from "supertest";
+import { MemoryMailer, setMailer } from "../src/lib/mailer.ts";
 import { createApp } from "../src/app.ts";
 import { prisma } from "../src/db.ts";
 import { env } from "../src/env.ts";
@@ -9,7 +10,7 @@ export const app = createApp();
 
 // Empties every table and the test upload folder, so tests don't affect each other.
 export async function resetDb() {
-  await prisma.$executeRawUnsafe('TRUNCATE "Photo", "Entry", "ProjectMember", "Project", "Session", "User" CASCADE');
+  await prisma.$executeRawUnsafe('TRUNCATE "Photo", "Entry", "ProjectMember", "Project", "Session", "User", "Organization" CASCADE');
   await rm(env.UPLOAD_DIR, { recursive: true, force: true });
 }
 
@@ -25,9 +26,26 @@ export type TestUser = {
   del: (url: string) => request.Test;
 };
 
+// Emails sent while tests run (sign-in codes among them), so tests can read the codes.
+export const testMailer = new MemoryMailer();
+setMailer(testMailer);
+
+// The 6-digit code in the latest email to this address.
+export function lastCode(email: string): string {
+  const mail = testMailer.sent.findLast((m) => m.to === email);
+  const code = mail && /\b(\d{6})\b/.exec(mail.text)?.[1];
+  if (!code) throw new Error(`no code emailed to ${email}`);
+  return code;
+}
+
+// Signs up and enters the emailed code, as a new user does.
 export async function signUp(name: string, email = `${name.toLowerCase()}@example.com`): Promise<TestUser> {
-  const res = await request(app).post("/api/auth/signup").send({ name, email, password: "password123" });
-  if (res.status !== 201) throw new Error(`signup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  const started = await request(app).post("/api/auth/signup").send({ name, email, password: "password123" });
+  if (started.status !== 201) throw new Error(`signup failed: ${started.status} ${JSON.stringify(started.body)}`);
+  const res = await request(app)
+    .post("/api/auth/challenge/verify")
+    .send({ challengeId: started.body.challenge.id, code: lastCode(email) });
+  if (res.status !== 200) throw new Error(`verify failed: ${res.status} ${JSON.stringify(res.body)}`);
   const auth = (t: request.Test) => t.set("Authorization", `Bearer ${res.body.accessToken}`);
   return {
     user: res.body.user,

@@ -5,12 +5,12 @@ import { env } from "../src/env.ts";
 import { MemoryMailer, setMailer } from "../src/lib/mailer.ts";
 import { photoLink, unsubscribeLink } from "../src/lib/signed-links.ts";
 import { sendWeeklyEmails, weekOf } from "../src/lib/weekly.ts";
-import { addMember, app, createEntry, createProject, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
+import { addMember, app, testMailer, createEntry, createProject, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
 
 // Week 4: the Monday summary email to clients.
 
 beforeEach(resetDb);
-afterEach(() => setMailer(undefined));
+afterEach(() => setMailer(testMailer));
 afterAll(() => prisma.$disconnect());
 
 // Monday 14 Dec 2026, 07:00 in Lagos: the job summarises Mon 7 – Sun 13 Dec.

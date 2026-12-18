@@ -1,30 +1,27 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  SectionList,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
 import { InviteClient } from "../../../invite-client";
+import { formatDay } from "../../../lib/dates";
+import { localDate } from "../../../lib/media";
 import { SitePanel } from "../../../site-panel";
-import { stageName, StageSummary } from "../../../stage-summary";
-import { SyncBar } from "../../../sync-bar";
+import { stageName } from "../../../stage-summary";
+import { SyncBar, SyncChip } from "../../../sync-bar";
 import { useLocalQuery } from "../../../sync/local";
+import { currentStage, progressText, stageProgress } from "../../../sync/stage-progress";
 import { getProject, listEntries, type EntryView } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
-import { siteOf, stagesOf, type Site } from "../../../sync/types";
+import { siteOf, stagesOf, type ProjectRow, type Site } from "../../../sync/types";
 import { Thumb } from "../../../thumb";
-import { Centered, colors } from "../../../ui";
+import { Centered, colors, EmptyState, Icon, Pill, ProgressBar, radius, shadow, type IconName } from "../../../ui";
 
 export default function ProjectScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const user = useUser();
+  const insets = useSafeAreaInsets();
   const project = useLocalQuery((db) => getProject(db, id), [id]);
   const entries = useLocalQuery((db) => listEntries(db, id), [id]);
   const [refreshing, setRefreshing] = useState(false);
@@ -32,59 +29,41 @@ export default function ProjectScreen() {
   // Group entries by site day, newest day first (the query already sorts them).
   const sections = useMemo(() => {
     const byDate = new Map<string, EntryView[]>();
-    for (const e of entries ?? [])
-      byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
-    return [...byDate].map(([date, data]) => ({
-      title: formatDay(date),
-      data,
-    }));
+    for (const e of entries ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
+    return [...byDate].map(([date, data]) => ({ title: formatDay(date), data }));
   }, [entries]);
 
   if (project === null) {
     // Removed from the project, or it was deleted, since this screen opened.
     return (
       <Centered>
-        <Text style={styles.empty}>
-          {"This project isn't available any more."}
-        </Text>
+        <Text style={styles.muted}>{"This project isn't available any more."}</Text>
       </Centered>
     );
   }
 
   const isClient = project?.role === "CLIENT";
   // Clients read only; the server refuses their changes too.
-  const canEdit = (e: EntryView) =>
-    !isClient && (project?.role === "MANAGER" || e.authorId === user.id);
+  const canEdit = (e: EntryView) => !isClient && (project?.role === "MANAGER" || e.authorId === user.id);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <Stack.Screen
         options={{
           title: project?.name ?? "",
-          headerRight: () => (
-            <Pressable
-              onPress={() =>
-                router.push({
-                  pathname: "/project/[id]/report",
-                  params: { id },
-                })
-              }
-              accessibilityRole="button"
-              hitSlop={8}
-            >
-              <Text style={styles.headerLink}>Report</Text>
-            </Pressable>
-          ),
+          headerStyle: { backgroundColor: colors.ink },
+          headerTintColor: colors.inkText,
         }}
       />
       <SectionList
         sections={sections}
         keyExtractor={(e) => e.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: 112 + insets.bottom }]}
         stickySectionHeadersEnabled={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
+            tintColor={colors.accent}
             onRefresh={async () => {
               setRefreshing(true);
               await requestSync();
@@ -93,34 +72,31 @@ export default function ProjectScreen() {
           />
         }
         ListHeaderComponent={
-          <View style={{ gap: 8, marginBottom: 8 }}>
-            {project?.address ? (
-              <Text style={styles.muted}>{project.address}</Text>
-            ) : null}
-            {project && entries && (
-              <StageSummary
-                projectId={id}
-                stages={stagesOf(project)}
-                entries={entries}
-              />
-            )}
-            {project && <SitePanel project={project} />}
-            {project && <InviteClient project={project} />}
-            <SyncBar />
-          </View>
+          project && entries ? (
+            <View>
+              <Board project={project} entries={entries} />
+              <View style={styles.panels}>
+                <SyncBar />
+                <SitePanel project={project} />
+                <InviteClient project={project} />
+              </View>
+            </View>
+          ) : undefined
         }
         ListEmptyComponent={
           entries ? (
-            <Text style={styles.empty}>
-              {isClient
-                ? "No entries yet."
-                : "No entries yet. Log today's progress with the button below."}
-            </Text>
+            <EmptyState
+              icon="camera"
+              title={isClient ? "No updates yet" : "Log the first day"}
+              body={
+                isClient
+                  ? "Photos and notes from site will appear here as the team logs them."
+                  : "Take photos and write what happened today. It saves on this phone and uploads when there's signal."
+              }
+            />
           ) : undefined
         }
-        renderSectionHeader={({ section }) => (
-          <Text style={styles.day}>{section.title}</Text>
-        )}
+        renderSectionHeader={({ section }) => <Text style={styles.day}>{section.title}</Text>}
         renderItem={({ item }) => (
           <EntryCard
             entry={item}
@@ -128,11 +104,7 @@ export default function ProjectScreen() {
             stage={project ? stageName(stagesOf(project), item.stageId) : null}
             onPress={
               canEdit(item)
-                ? () =>
-                    router.push({
-                      pathname: "/project/[id]/entry",
-                      params: { id, entryId: item.id },
-                    })
+                ? () => router.push({ pathname: "/project/[id]/entry", params: { id, entryId: item.id } })
                 : undefined
             }
           />
@@ -141,29 +113,89 @@ export default function ProjectScreen() {
       {!isClient && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="New entry"
-          style={({ pressed }) => [styles.fab, pressed && { opacity: 0.85 }]}
-          onPress={() =>
-            router.push({ pathname: "/project/[id]/entry", params: { id } })
-          }
+          accessibilityLabel="Log today's progress"
+          style={({ pressed }) => [styles.fab, { bottom: 24 + insets.bottom }, pressed && { opacity: 0.9 }]}
+          onPress={() => router.push({ pathname: "/project/[id]/entry", params: { id } })}
         >
-          <Text style={styles.fabText}>+ New entry</Text>
+          <Icon name="camera" size={20} color={colors.onAccent} />
+          <Text style={styles.fabText}>Log today</Text>
         </Pressable>
       )}
     </View>
   );
 }
 
+// The dark header board: where the build stands, and the project's tools.
+function Board({ project, entries }: { project: ProjectRow; entries: EntryView[] }) {
+  const stages = stagesOf(project);
+  const done = stages.filter((s) => s.completedAt).length;
+  const current = currentStage(stages, entries);
+  const progress = current ? stageProgress(current, entries, localDate()) : null;
+  const behind = progress?.kind === "in-progress" && progress.behindBy > 0;
+  // "Day 10 of 14 · on track" → detail "Day 10 of 14", status "on track".
+  const [detail, status] = progress ? splitProgress(progressText(progress)) : [null, null];
+  const go = (pathname: "/project/[id]/stages" | "/project/[id]/report") =>
+    router.push({ pathname, params: { id: project.id } });
+
+  return (
+    <View style={styles.board}>
+      {project.address ? (
+        <View style={styles.addressRow}>
+          <Icon name="map-pin" size={14} color={colors.inkMuted} />
+          <Text style={styles.address} numberOfLines={1}>
+            {project.address}
+          </Text>
+        </View>
+      ) : null}
+      {stages.length > 0 && (
+        <Pressable accessibilityRole="button" onPress={() => go("/project/[id]/stages")} style={{ gap: 6, marginTop: 8 }}>
+          <Text style={styles.now}>{current ? "Now" : "Stages"}</Text>
+          <View style={styles.stageRow}>
+            <Text style={styles.stageName} numberOfLines={1}>
+              {current ? current.name : "All signed off"}
+            </Text>
+            {status && (
+              <Text style={[styles.status, { color: behind ? colors.accentBright : status === "on track" ? colors.inkGood : colors.inkMuted }]}>
+                {status}
+              </Text>
+            )}
+          </View>
+          {detail && <Text style={styles.detail}>{detail}</Text>}
+          <ProgressBar value={done / stages.length} dark />
+          <Text style={styles.detail}>{`${done} of ${stages.length} stages signed off`}</Text>
+        </Pressable>
+      )}
+      <SyncChip />
+      <View style={styles.actions}>
+        <Action icon="layers" label="Stages" onPress={() => go("/project/[id]/stages")} />
+        <Action icon="file-text" label="Report" onPress={() => go("/project/[id]/report")} />
+      </View>
+    </View>
+  );
+}
+
+function splitProgress(text: string): [string | null, string] {
+  const i = text.lastIndexOf(" · ");
+  return i < 0 ? [null, text] : [text.slice(0, i), text.slice(i + 3)];
+}
+
+function Action({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.action, pressed && { backgroundColor: colors.inkLine }]}
+    >
+      <Icon name={icon} size={18} color={colors.inkText} />
+      <Text style={styles.actionText}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const BADGES = {
-  pending: { text: "Waiting to upload", color: colors.muted },
-  conflict: {
-    text: "Changed on another device: tap to choose",
-    color: colors.danger,
-  },
-  failed: {
-    text: "Not saved to the server: tap for details",
-    color: colors.danger,
-  },
+  pending: { text: "Waiting to upload", tone: "neutral", icon: "upload-cloud" },
+  conflict: { text: "Changed on another device: tap to choose", tone: "danger", icon: "git-merge" },
+  failed: { text: "Not saved to the server: tap for details", tone: "danger", icon: "alert-circle" },
 } as const;
 
 function EntryCard({
@@ -177,122 +209,122 @@ function EntryCard({
   stage: string | null;
   onPress?: () => void;
 }) {
-  const time = new Date(entry.recordedAt).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const time = new Date(entry.recordedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const badge = entry.status === "synced" ? null : BADGES[entry.status];
+  const [first, ...rest] = entry.photos;
   return (
     <Pressable
       onPress={onPress}
       disabled={!onPress}
       accessibilityRole={onPress ? "button" : undefined}
-      style={({ pressed }) => [
-        styles.card,
-        badge?.color === colors.danger && styles.cardAlert,
-        pressed && { opacity: 0.85 },
-      ]}
+      style={({ pressed }) => [styles.card, badge?.tone === "danger" && styles.cardAlert, pressed && { opacity: 0.92 }]}
     >
-      <Text style={styles.meta}>
-        {entry.authorName} · {time}
-        {entry.latitude !== null
-          ? ` · Location${entry.accuracyM !== null ? ` ±${Math.round(entry.accuracyM)} m` : ""}`
-          : ""}
-      </Text>
-      {stage && <Text style={styles.stage}>{stage}</Text>}
-      <Text style={styles.note}>{entry.note}</Text>
-      {entry.photos.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 8 }}
-        >
-          {entry.photos.map((p) => (
-            <Thumb key={p.id} photo={p} />
+      {first && (
+        <View>
+          <Thumb photo={first} style={styles.hero} />
+          {rest.length > 0 && (
+            <View style={styles.count}>
+              <Icon name="image" size={12} color="#FFFFFF" />
+              <Text style={styles.countText}>{entry.photos.length}</Text>
+            </View>
+          )}
+        </View>
+      )}
+      {rest.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+          {rest.map((p) => (
+            <Thumb key={p.id} photo={p} size={64} />
           ))}
         </ScrollView>
       )}
-      <EvidenceWarnings entry={entry} site={site} />
-      {badge && (
-        <Text style={[styles.badge, { color: badge.color }]}>{badge.text}</Text>
-      )}
+      <View style={styles.cardBody}>
+        {(stage || badge) && (
+          <View style={styles.pills}>
+            {stage && <Pill label={stage} tone="accent" icon="layers" />}
+            {badge && <Pill label={badge.text} tone={badge.tone} icon={badge.icon} />}
+          </View>
+        )}
+        <Text style={styles.note}>{entry.note}</Text>
+        <EvidenceWarnings entry={entry} site={site} />
+        <Text style={styles.meta}>
+          {entry.authorName} · {time}
+          {entry.latitude !== null && entry.accuracyM !== null ? ` · ±${Math.round(entry.accuracyM)} m` : ""}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
-// "2026-12-15" → "Tue 15 Dec 2026", read as a calendar day (no time zone shift).
-function formatDay(date: string): string {
-  const [y, m, d] = date.split("-").map(Number);
-  return new Date(y!, m! - 1, d!).toLocaleDateString([], {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
-
 const styles = StyleSheet.create({
-  list: {
-    padding: 16,
-    paddingBottom: 112,
-    gap: 12,
-    width: "100%",
-    maxWidth: 720,
-    alignSelf: "center",
+  list: { width: "100%", maxWidth: 720, alignSelf: "center" },
+  muted: { color: colors.muted, textAlign: "center" },
+  board: {
+    backgroundColor: colors.ink,
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 18,
+    gap: 6,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
-  muted: { color: colors.muted },
-  headerLink: {
-    color: colors.accent,
-    fontWeight: "600",
-    fontSize: 16,
-    paddingHorizontal: 8,
-  },
-  empty: {
-    color: colors.muted,
-    textAlign: "center",
-    marginTop: 32,
-    paddingHorizontal: 24,
-  },
-  day: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.muted,
-    textTransform: "uppercase",
-    marginTop: 12,
-    marginBottom: 4,
-  },
-  card: {
-    backgroundColor: colors.card,
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
+  addressRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  address: { color: colors.inkMuted, fontSize: 14, flexShrink: 1 },
+  now: { color: colors.inkMuted, fontSize: 12, fontWeight: "700", letterSpacing: 0.6 },
+  stageRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 },
+  stageName: { color: colors.inkText, fontSize: 24, fontWeight: "800", flexShrink: 1 },
+  status: { color: colors.inkGood, fontSize: 14, fontWeight: "700" },
+  detail: { color: colors.inkMuted, fontSize: 13 },
+  actions: { flexDirection: "row", gap: 10, marginTop: 12 },
+  action: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
     gap: 8,
+    minHeight: 46,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.inkLine,
   },
-  cardAlert: { borderColor: colors.danger },
+  actionText: { color: colors.inkText, fontWeight: "700", fontSize: 15 },
+  panels: { paddingHorizontal: 16, paddingTop: 12, gap: 10 },
+  day: { fontSize: 15, fontWeight: "800", color: colors.text, marginTop: 18, marginBottom: 8, marginHorizontal: 16 },
+  card: { marginHorizontal: 16, marginBottom: 12, backgroundColor: colors.card, borderRadius: radius.lg, overflow: "hidden", ...shadow },
+  cardAlert: { borderWidth: 2, borderColor: colors.danger },
+  hero: { width: "100%", height: 200, borderRadius: 0 },
+  count: {
+    position: "absolute",
+    right: 10,
+    bottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+  },
+  countText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
+  strip: { gap: 6, paddingHorizontal: 12, paddingTop: 10 },
+  cardBody: { padding: 14, gap: 8 },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  note: { fontSize: 16, color: colors.text, lineHeight: 23 },
   meta: { fontSize: 13, color: colors.muted },
-  note: { fontSize: 16, color: colors.text, lineHeight: 22 },
-  stage: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: colors.accent,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
-  },
-  badge: { fontSize: 13, fontWeight: "600" },
   fab: {
     position: "absolute",
     right: 20,
-    bottom: 32,
-    backgroundColor: colors.accent,
-    borderRadius: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: colors.accentFill,
+    borderRadius: radius.pill,
     paddingHorizontal: 22,
     paddingVertical: 16,
-    elevation: 4,
+    elevation: 6,
     shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
   },
-  fabText: { color: colors.accentText, fontWeight: "700", fontSize: 16 },
+  fabText: { color: colors.onAccent, fontWeight: "800", fontSize: 16 },
 });

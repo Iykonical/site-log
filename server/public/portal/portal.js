@@ -90,6 +90,20 @@ async function api(path, options = {}, as = "json") {
   return as === "blob" ? res.blob() : res.json();
 }
 
+// A JSON POST to an auth endpoint, before there is a session. Errors keep the server's message.
+async function authPost(path, body) {
+  const res = await fetch(`/api${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(body),
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, data.error ?? `Something went wrong (${res.status})`);
+  return data;
+}
+
 function signedIn(data) {
   accessToken = data.accessToken;
   currentUser = data.user;
@@ -128,7 +142,7 @@ function field(label, name, type = "text", extra = {}) {
 }
 
 // ---- screens -----------------------------------------------------------------------
-function showLogin(message) {
+function showLogin(message, notice) {
   signOutButton.hidden = true;
   const box = errorBox();
   const form = el(
@@ -139,23 +153,122 @@ function showLogin(message) {
     el("button", { type: "submit", class: "primary" }, "Sign in"),
   );
   onSubmit(form, box, async (data) => {
-    const res = await fetch("/api/auth/web/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ email: data.get("email"), password: data.get("password") }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new ApiError(res.status, body.error ?? "Sign in failed");
+    const body = await authPost("/auth/web/login", { email: data.get("email"), password: data.get("password") });
+    if (body.challenge) return showCode(body.challenge, showProjects);
     signedIn(body);
     await showProjects();
   });
+  const forgot = el("button", { type: "button", class: "link" }, "Forgot password?");
+  forgot.addEventListener("click", showForgot);
   show(
     el("h1", {}, "Sign in"),
     el("p", { class: "muted" }, "Follow your building's progress: photos, notes and where each was logged."),
     message ? el("p", { class: "error" }, message) : null,
+    notice ? el("p", { class: "notice" }, notice) : null,
     box,
     form,
+    el("p", {}, forgot),
+  );
+}
+
+const CODE_TEXT = {
+  VERIFY_EMAIL: ["Confirm your email", "to confirm it's your address"],
+  LOGIN: ["Enter your sign-in code", "to finish signing in"],
+};
+
+const codeField = () =>
+  field("6-digit code", "code", "text", {
+    inputmode: "numeric",
+    autocomplete: "one-time-code",
+    pattern: "[0-9]{6}",
+    maxlength: 6,
+    class: "code",
+  });
+
+// The code emailed after signing in or accepting an invite. `then` runs once signed in.
+function showCode(challenge, then) {
+  signOutButton.hidden = true;
+  let id = challenge.id;
+  const [title, why] = CODE_TEXT[challenge.purpose] ?? CODE_TEXT.LOGIN;
+  const box = errorBox();
+  const note = el("p", { class: "notice", hidden: true });
+  const form = el("form", {}, codeField(), el("button", { type: "submit", class: "primary" }, "Continue"));
+  onSubmit(form, box, async (data) => {
+    const body = await authPost("/auth/web/challenge/verify", { challengeId: id, code: String(data.get("code")).trim() });
+    signedIn(body);
+    await then();
+  });
+  const resend = el("button", { type: "button", class: "link" }, "Send a new code");
+  resend.addEventListener("click", async () => {
+    setError(box, "");
+    try {
+      const { challenge: next } = await authPost("/auth/challenge/resend", { challengeId: id });
+      id = next.id;
+      note.textContent = `New code sent to ${next.email}. Only the newest code works.`;
+      note.hidden = false;
+    } catch (err) {
+      setError(box, err.message);
+    }
+  });
+  show(
+    el("h1", {}, title),
+    el("p", { class: "muted" }, `We sent a 6-digit code to ${challenge.email}. Enter it ${why}. It expires in 15 minutes. Can't find it? Check spam.`),
+    box,
+    note,
+    form,
+    el("p", {}, resend),
+  );
+  form.querySelector("input").focus();
+}
+
+// Forgot password: the email, then the emailed code with a new password.
+function showForgot() {
+  signOutButton.hidden = true;
+  const box = errorBox();
+  const form = el(
+    "form",
+    {},
+    field("Email", "email", "email", { autocomplete: "email" }),
+    el("button", { type: "submit", class: "primary" }, "Email me a code"),
+  );
+  onSubmit(form, box, async (data) => {
+    const { challenge } = await authPost("/auth/password/forgot", { email: data.get("email") });
+    const box2 = errorBox();
+    const form2 = el(
+      "form",
+      {},
+      codeField(),
+      el(
+        "label",
+        {},
+        "New password (at least 8 characters)",
+        el("input", { name: "password", type: "password", required: true, minlength: 8, autocomplete: "new-password" }),
+      ),
+      el("button", { type: "submit", class: "primary" }, "Set new password"),
+    );
+    onSubmit(form2, box2, async (d) => {
+      await authPost("/auth/password/reset", {
+        challengeId: challenge.id,
+        code: String(d.get("code")).trim(),
+        password: d.get("password"),
+      });
+      showLogin(null, "Password changed. You were signed out everywhere; sign in with the new password.");
+    });
+    show(
+      el("h1", {}, "Reset your password"),
+      el("p", { class: "muted" }, `If ${challenge.email} has a Site Log account, a code is on its way. It expires in 15 minutes.`),
+      box2,
+      form2,
+    );
+  });
+  const back = el("button", { type: "button", class: "link" }, "Back to sign in");
+  back.addEventListener("click", () => showLogin());
+  show(
+    el("h1", {}, "Reset your password"),
+    el("p", { class: "muted" }, "Enter the email you use for Site Log. If it has an account, we'll email it a 6-digit code."),
+    box,
+    form,
+    el("p", {}, back),
   );
 }
 
@@ -191,9 +304,11 @@ async function showInvite(token) {
     const body = { email: data.get("email"), password: data.get("password") };
     if (!existingAccount) body.name = data.get("name");
     const result = await api(`/invites/${encodeURIComponent(token)}/accept`, { method: "POST", body });
-    signedIn(result);
-    // Drop the used token from the address bar and history.
+    // The invite is used now: drop its token from the address bar and history.
     history.replaceState(null, "", location.pathname);
+    // A new account confirms its email first (and some accounts need a sign-in code).
+    if (result.challenge) return showCode(result.challenge, () => showProject(result.projectId));
+    signedIn(result);
     await showProject(result.projectId);
   });
 

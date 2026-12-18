@@ -1,0 +1,276 @@
+import { router } from "expo-router";
+import { useCallback, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useAuth, useUser } from "../auth";
+import { api, errorMessage } from "../lib/api";
+import { FIRM_ROLES } from "../lib/firm";
+import type { Firm, Security } from "../lib/types";
+import { useRemote } from "../lib/use-remote";
+import { useDb } from "../sync/local";
+import { deleteAllPhotoFiles } from "../sync/photo-files";
+import { pendingChangeCount, wipeLocalData } from "../sync/store";
+import { requestSync, stopSync } from "../sync/sync-service";
+import { Banner, Button, Card, colors, confirm, Field, Pill, Row, SectionTitle } from "../ui";
+
+type Loaded = { firm: Firm | null; security: Security };
+
+export default function AccountScreen() {
+  const user = useUser();
+  const fetcher = useCallback(async (): Promise<Loaded> => {
+    const [mine, me] = await Promise.all([
+      api<{ firm: Firm | null }>("/firms/mine"),
+      api<{ security: Security }>("/auth/me"),
+    ]);
+    return { firm: mine.firm, security: me.security };
+  }, []);
+  const { data, error, reload: load, setData } = useRemote(fetcher, "You're offline. Firm and security settings need a connection.");
+
+  return (
+    <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      <Card style={styles.me}>
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{initials(user.name)}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.name}>{user.name}</Text>
+          <Text style={styles.muted}>{user.email}</Text>
+        </View>
+      </Card>
+
+      {error && <Banner kind="info">{error}</Banner>}
+      {!data && !error && <ActivityIndicator color={colors.accent} />}
+      {data && (
+        <>
+          <SectionTitle>Firm</SectionTitle>
+          {data.firm ? <FirmCard firm={data.firm} onChange={load} /> : <NoFirm onChange={load} />}
+          <SectionTitle>Security</SectionTitle>
+          <TwoFactor security={data.security} onChange={(security) => setData({ ...data, security })} />
+        </>
+      )}
+
+      <SectionTitle>This phone</SectionTitle>
+      <LogOut />
+    </ScrollView>
+  );
+}
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+
+function FirmCard({ firm, onChange }: { firm: Firm; onChange: () => void }) {
+  const user = useUser();
+  const admin = firm.role === "OWNER" || firm.role === "ADMIN";
+  const [error, setError] = useState<string | null>(null);
+  async function leave() {
+    if (!(await confirm(`Leave ${firm.name}?`, "You'll be taken off all of the firm's projects.", "Leave"))) return;
+    try {
+      await api(`/firms/${firm.id}/staff/${user.id}`, { method: "DELETE" });
+      await requestSync();
+      onChange();
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
+  return (
+    <Card style={{ padding: 0, overflow: "hidden" }}>
+      <View style={styles.firmHead}>
+        <Text style={styles.firmName}>{firm.name}</Text>
+        <Pill label={FIRM_ROLES[firm.role]} tone={admin ? "accent" : "neutral"} />
+      </View>
+      {error && <View style={{ paddingHorizontal: 16 }}><Banner>{error}</Banner></View>}
+      {admin ? (
+        <Row
+          icon="users"
+          title="Staff and invites"
+          detail="Invite staff, choose their projects, remove people"
+          onPress={() => router.push({ pathname: "/firm", params: { id: firm.id, name: firm.name, role: firm.role } })}
+        />
+      ) : (
+        <Text style={[styles.muted, { paddingHorizontal: 16, paddingBottom: 8 }]}>
+          {"The firm's owner and admins choose which projects you work on."}
+        </Text>
+      )}
+      {firm.role !== "OWNER" && <Row icon="log-out" title="Leave the firm" tone="danger" onPress={leave} />}
+    </Card>
+  );
+}
+
+function NoFirm({ onChange }: { onChange: () => void }) {
+  const [mode, setMode] = useState<"none" | "create" | "join">("none");
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    if (!value.trim()) return setError(mode === "create" ? "Enter the firm's name." : "Enter the invite code.");
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === "create") await api("/firms", { method: "POST", body: { name: value } });
+      else await api("/firms/join", { method: "POST", body: { code: value } });
+      await requestSync();
+      onChange();
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  if (mode === "none") {
+    return (
+      <Card>
+        <Text style={styles.cardTitle}>Working with a building firm?</Text>
+        <Text style={styles.muted}>
+          A firm keeps its projects and staff together. Owners and admins see every project and choose who works on each.
+        </Text>
+        <View style={styles.buttons}>
+          <Button title="Join with a code" variant="secondary" icon="key" onPress={() => setMode("join")} style={{ flex: 1 }} />
+          <Button title="Create a firm" variant="secondary" icon="briefcase" onPress={() => setMode("create")} style={{ flex: 1 }} />
+        </View>
+      </Card>
+    );
+  }
+  return (
+    <Card style={{ gap: 12 }}>
+      {error && <Banner>{error}</Banner>}
+      {mode === "create" ? (
+        <>
+          <Field label="Firm name" value={value} onChangeText={setValue} placeholder="Giant Designs" autoFocus />
+          <Text style={styles.muted}>
+            {"You'll be the owner. Owners and admins enter a code from their email at every sign-in, because they can see every project."}
+          </Text>
+        </>
+      ) : (
+        <Field
+          label="Invite code"
+          hint="The 12-character code from your firm, like K7QM-4XPA-9CRT."
+          value={value}
+          onChangeText={setValue}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          autoFocus
+        />
+      )}
+      <View style={styles.buttons}>
+        <Button title="Cancel" variant="secondary" onPress={() => setMode("none")} style={{ flex: 1 }} />
+        <Button title={mode === "create" ? "Create firm" : "Join"} onPress={submit} loading={busy} style={{ flex: 1 }} />
+      </View>
+    </Card>
+  );
+}
+
+function TwoFactor({ security, onChange }: { security: Security; onChange: (s: Security) => void }) {
+  const [password, setPassword] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = security.twoFactorEnabled;
+
+  async function submit() {
+    if (!password) return setError("Enter your password.");
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ security: Security }>("/auth/two-factor", {
+        method: "POST",
+        body: { enabled: !on, password },
+      });
+      onChange(res.security);
+      setAsking(false);
+      setPassword("");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <View style={styles.firmHead0}>
+        <Text style={styles.cardTitle}>Sign-in codes by email</Text>
+        <Pill label={on ? "On" : "Off"} tone={on ? "success" : "neutral"} icon={on ? "shield" : undefined} />
+      </View>
+      <Text style={styles.muted}>
+        {security.twoFactorRequiredBy
+          ? `Required for ${security.twoFactorRequiredBy}. Each sign-in needs your password and a code sent to your email.`
+          : "Each sign-in needs your password and a code sent to your email, so a stolen password alone isn't enough."}
+      </Text>
+      {!security.twoFactorRequiredBy &&
+        (asking ? (
+          <View style={{ gap: 12 }}>
+            {error && <Banner>{error}</Banner>}
+            <Field
+              label="Your password"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+              autoComplete="current-password"
+              onSubmitEditing={submit}
+              autoFocus
+            />
+            <View style={styles.buttons}>
+              <Button title="Cancel" variant="secondary" onPress={() => setAsking(false)} style={{ flex: 1 }} />
+              <Button title={on ? "Turn off" : "Turn on"} onPress={submit} loading={busy} style={{ flex: 1 }} />
+            </View>
+          </View>
+        ) : (
+          <Button title={on ? "Turn off" : "Turn on"} variant="secondary" onPress={() => setAsking(true)} />
+        ))}
+    </Card>
+  );
+}
+
+function LogOut() {
+  const { logout } = useAuth();
+  const db = useDb();
+  async function onLogout() {
+    await requestSync(); // last chance to upload
+    const unsent = await pendingChangeCount(db);
+    if (
+      unsent > 0 &&
+      !(await confirm(
+        "Log out?",
+        `${unsent} ${unsent === 1 ? "entry hasn't" : "entries haven't"} reached the server yet. Logging out deletes ${unsent === 1 ? "it" : "them"} from this phone.`,
+        "Log out anyway",
+      ))
+    ) {
+      return;
+    }
+    stopSync();
+    await wipeLocalData(db);
+    deleteAllPhotoFiles();
+    await logout();
+  }
+  return (
+    <Card style={{ padding: 0, overflow: "hidden" }}>
+      <Row icon="log-out" title="Log out" tone="danger" onPress={onLogout} />
+    </Card>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 16, gap: 10, paddingBottom: 48, width: "100%", maxWidth: 720, alignSelf: "center" },
+  me: { flexDirection: "row", alignItems: "center", gap: 14 },
+  avatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.ink,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: colors.accentBright, fontWeight: "800", fontSize: 18 },
+  name: { fontSize: 18, fontWeight: "700", color: colors.text },
+  muted: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  cardTitle: { fontSize: 16, fontWeight: "700", color: colors.text },
+  firmHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, padding: 16, paddingBottom: 8 },
+  firmHead0: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  firmName: { fontSize: 18, fontWeight: "700", color: colors.text, flexShrink: 1 },
+  buttons: { flexDirection: "row", gap: 10, marginTop: 4 },
+});

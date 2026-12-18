@@ -3,8 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db.ts";
 import { checkPassword, DUMMY_HASH, hashPassword, hashRefreshToken } from "../lib/auth.ts";
 import { HttpError } from "../lib/http-error.ts";
-import { startSession } from "../lib/sessions.ts";
-import { publicUserSelect } from "../lib/users.ts";
+import { signInOrChallenge } from "../lib/signin.ts";
 import { parse } from "../lib/validate.ts";
 import { webTokens } from "../lib/web-session.ts";
 
@@ -92,6 +91,14 @@ invitesRouter.post("/:token/accept", async (req, res) => {
       throw err;
     });
 
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: publicUserSelect });
-  res.status(200).json({ user, projectId: invite.projectId, ...webTokens(res, await startSession(userId)) });
+  // Signed in now, or after the emailed code: a new account confirms its email first,
+  // and an existing one may need its sign-in code.
+  const result = await signInOrChallenge(await prisma.user.findUniqueOrThrow({ where: { id: userId } }));
+  res
+    .status(200)
+    .json(
+      "challenge" in result
+        ? { challenge: result.challenge, projectId: invite.projectId }
+        : { user: result.user, projectId: invite.projectId, ...webTokens(res, result.tokens) },
+    );
 });

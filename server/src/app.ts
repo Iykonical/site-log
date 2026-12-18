@@ -15,6 +15,7 @@ import { privacyRouter } from "./routes/privacy.ts";
 import { emailRouter, jobsRouter, projectEmailRouter } from "./routes/email.ts";
 import { photosRouter } from "./routes/photos.ts";
 import { projectsRouter } from "./routes/projects.ts";
+import { firmsRouter } from "./routes/firms.ts";
 
 const PORTAL_DIR = fileURLToPath(new URL("../public/portal", import.meta.url));
 
@@ -53,6 +54,11 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     app.use("/api/invites", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
     app.use("/api/auth/signup", limiter(60, 5, "Too many accounts created from this network. Try again later."));
     app.use("/api/auth/refresh", limiter(15, 60, "Too many refresh attempts. Try again later."));
+    // Codes are 6 digits: each challenge allows 5 guesses, and these cap the guessing per network.
+    app.use("/api/auth/challenge", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
+    app.use("/api/auth/web/challenge", limiter(15, 30, "Too many attempts. Try again in 15 minutes."));
+    app.use("/api/auth/password", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
+    app.use("/api/firms/join", limiter(15, 10, "Too many attempts. Try again in 15 minutes."));
   }
 
   app.get("/api/health", (_req, res) => {
@@ -60,6 +66,7 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   });
   app.use("/api/auth", authRouter);
   app.use("/api/invites", invitesRouter);
+  app.use("/api/firms", firmsRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);

@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/db.ts";
-import { addMember, createEntry, createProject, resetDb, signUp } from "./helpers.ts";
+import { addMember, createEntry, createProject, fakeJpeg, resetDb, signUp } from "./helpers.ts";
 
 beforeEach(resetDb);
 afterAll(() => prisma.$disconnect());
@@ -20,11 +21,31 @@ describe("projects", () => {
         address: "12 KN 5 Rd, Kigali",
         site: null,
         role: "MANAGER",
+        firm: null,
         entryCount: 1,
+        lastEntryAt: expect.any(String),
+        coverPhotoId: null, // the entry has no photo
         stages: expect.any(Array),
       },
     ]);
     expect(res.body.projects[0].stages).toHaveLength(11);
+  });
+
+  it("shows the newest photo of a project's live entries as its cover", async () => {
+    const ada = await signUp("Ada");
+    const projectId = await createProject(ada);
+    const older = await createEntry(ada, projectId, { recordedAt: "2026-12-14T09:00:00Z" });
+    const newer = await createEntry(ada, projectId, { recordedAt: "2026-12-15T09:00:00Z" });
+    const put = (entryId: string, photoId: string) =>
+      ada.put(`/api/entries/${entryId}/photos/${photoId}`).set("Content-Type", "image/jpeg").send(fakeJpeg());
+    const [p1, p2] = [randomUUID(), randomUUID()];
+    expect((await put(newer.id, p2)).status).toBe(201);
+    expect((await put(older.id, p1)).status).toBe(201); // uploaded later, but its entry is older
+    const cover = async () => (await ada.get("/api/projects")).body.projects[0];
+    expect(await cover()).toMatchObject({ coverPhotoId: p2, lastEntryAt: "2026-12-15T09:00:00.000Z" });
+
+    expect((await ada.del(`/api/projects/${projectId}/entries/${newer.id}`)).status).toBeLessThan(300);
+    expect((await cover()).coverPhotoId).toBe(p1);
   });
 
   it("hides projects from non-members, and treats bad ids as not found", async () => {

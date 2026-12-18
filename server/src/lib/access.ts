@@ -6,12 +6,23 @@ export type Role = "MANAGER" | "SUPERVISOR" | "CLIENT";
 
 // Returns the user's role in the project. Non-members get the same 404 as a
 // project that doesn't exist, so ids can't be probed.
+// A firm's owner and admins manage every project of the firm, team or not.
 export async function requireMember(projectId: string, userId: string): Promise<Role> {
-  const member = await prisma.projectMember.findUnique({
-    where: { projectId_userId: { projectId, userId } },
-  });
+  const [member, firmAdmin] = await Promise.all([
+    prisma.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } } }),
+    isFirmAdminOf(projectId, userId),
+  ]);
+  if (firmAdmin) return "MANAGER";
   if (!member) throw new HttpError(404, "Project not found");
   return member.role;
+}
+
+export async function isFirmAdminOf(projectId: string, userId: string): Promise<boolean> {
+  const found = await prisma.orgMember.findFirst({
+    where: { userId, role: { in: ["OWNER", "ADMIN"] }, org: { projects: { some: { id: projectId } } } },
+    select: { orgId: true },
+  });
+  return found !== null;
 }
 
 export async function requireManager(projectId: string, userId: string): Promise<void> {

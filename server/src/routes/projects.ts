@@ -39,41 +39,82 @@ const siteJson = (p: SiteColumns) =>
 const addMemberSchema = z.object({ email: z.string().trim().toLowerCase().pipe(z.email()), role: role.default("SUPERVISOR") });
 const changeRoleSchema = z.object({ role });
 
-// Projects the user belongs to, with their role in each.
+// Projects the user is on, plus every project of a firm they own or administer.
 projectsRouter.get("/", async (req, res) => {
   const user = currentUser(req);
-  const memberships = await prisma.projectMember.findMany({
-    where: { userId: user.id },
-    include: { project: { include: { _count: { select: { entries: { where: { deletedAt: null } } } } } } },
-    orderBy: { project: { createdAt: "desc" } },
+  const projects = await prisma.project.findMany({
+    where: {
+      OR: [
+        { members: { some: { userId: user.id } } },
+        { org: { members: { some: { userId: user.id, role: { in: ["OWNER", "ADMIN"] } } } } },
+      ],
+    },
+    include: {
+      _count: { select: { entries: { where: { deletedAt: null } } } },
+      members: { where: { userId: user.id }, select: { role: true } },
+      org: { select: { name: true, members: { where: { userId: user.id }, select: { role: true } } } },
+      entries: { where: { deletedAt: null }, orderBy: { recordedAt: "desc" }, take: 1, select: { recordedAt: true } },
+    },
+    orderBy: { createdAt: "desc" },
   });
-  const stages = await stagesFor(memberships.map((m) => m.projectId));
+  const ids = projects.map((p) => p.id);
+  const stages = await stagesFor(ids);
+  // The newest photo of each project, for its card.
+  const covers = ids.length
+    ? await prisma.$queryRaw<{ projectId: string; photoId: string }[]>`
+        SELECT DISTINCT ON (e."projectId") e."projectId", p.id AS "photoId"
+        FROM "Photo" p JOIN "Entry" e ON e.id = p."entryId"
+        WHERE e."projectId" = ANY(${ids}::uuid[]) AND e."deletedAt" IS NULL
+        ORDER BY e."projectId", e."recordedAt" DESC, p."createdAt" DESC`
+    : [];
+  const coverOf = new Map(covers.map((c) => [c.projectId, c.photoId]));
   res.json({
-    projects: memberships.map(({ role, project }) => ({
-      id: project.id,
-      name: project.name,
-      address: project.address,
-      site: siteJson(project),
-      role,
-      entryCount: project._count.entries,
-      stages: stages.get(project.id)!,
-    })),
+    projects: projects.map((project) => {
+      const firmRole = project.org?.members[0]?.role;
+      return {
+        id: project.id,
+        name: project.name,
+        address: project.address,
+        site: siteJson(project),
+        role: firmRole === "OWNER" || firmRole === "ADMIN" ? "MANAGER" : project.members[0]!.role,
+        firm: project.org?.name ?? null,
+        entryCount: project._count.entries,
+        lastEntryAt: project.entries[0]?.recordedAt ?? null,
+        coverPhotoId: coverOf.get(project.id) ?? null,
+        stages: stages.get(project.id)!,
+      };
+    }),
   });
 });
 
 projectsRouter.post("/", async (req, res) => {
   const user = currentUser(req);
   const data = parse(projectSchema, req.body);
+  // Staff who run projects create them in their firm; supervisors and people with no
+  // firm get a project of their own.
+  const firm = await prisma.orgMember.findFirst({
+    where: { userId: user.id, role: { in: ["OWNER", "ADMIN", "MANAGER"] } },
+    select: { orgId: true, org: { select: { name: true } } },
+  });
   const project = await prisma.project.create({
     data: {
       ...data,
+      orgId: firm?.orgId ?? null,
       members: { create: { userId: user.id, role: "MANAGER" } },
       stages: { create: defaultStagesData() },
     },
   });
   const stages = (await stagesFor([project.id])).get(project.id)!;
   res.status(201).json({
-    project: { id: project.id, name: project.name, address: project.address, site: null, role: "MANAGER", stages },
+    project: {
+      id: project.id,
+      name: project.name,
+      address: project.address,
+      site: null,
+      role: "MANAGER",
+      firm: firm?.org.name ?? null,
+      stages,
+    },
   });
 });
 
@@ -159,8 +200,8 @@ projectsRouter.post("/:projectId/members", async (req, res) => {
   res.status(201).json({ member: { ...invitee, role } });
 });
 
-// Role changes and removals keep at least one manager, checked under a lock on the
-// project row so two managers demoting each other at once can't leave none.
+// Role changes and removals keep at least one manager (outside firms), checked under a
+// lock on the project row so two managers demoting each other at once can't leave none.
 async function withManagerGuard(
   projectId: string,
   targetId: string,
@@ -168,10 +209,12 @@ async function withManagerGuard(
   demotes: boolean,
 ) {
   await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
+    const [locked] = await tx.$queryRaw<{ orgId: string | null }[]>`
+      SELECT "orgId" FROM "Project" WHERE id = ${projectId}::uuid FOR UPDATE`;
     const target = await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId: targetId } } });
     if (!target) throw new HttpError(404, "Member not found");
-    if (demotes && target.role === "MANAGER") {
+    // A firm's projects always have its owner as a manager, so they never end up with none.
+    if (demotes && target.role === "MANAGER" && !locked?.orgId) {
       const managers = await tx.projectMember.count({ where: { projectId, role: "MANAGER" } });
       if (managers === 1) throw new HttpError(400, "A project needs at least one manager");
     }

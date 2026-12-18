@@ -18,6 +18,9 @@ An offline-first app for logging daily progress on construction sites. Superviso
 ## Features
 
 - Sign up and log in; the session survives app restarts and refreshes itself
+- **Email codes:** a 6-digit code by email confirms the address at signup and resets a forgotten password (app and client web page)
+- **Firms:** a building firm signs up with an owner, invites staff (admin, manager, supervisor) with one-time codes, and chooses who works on which project. Owners and admins see and manage every project of the firm; removing someone takes them off all of its projects
+- **Sign-in codes (2FA) by email:** required for firm owners and admins, optional for everyone else
 - Projects with managers, supervisors and read-only clients
 - A timeline of each site's entries, grouped by day
 - **Building stages** (site preparation, foundation, blockwork, roofing… editable per project): every entry is tagged with its stage; each stage shows day N of its planned duration and whether it's behind; a manager signs a stage off with the photos that show it finished, and can reopen it only with a recorded reason
@@ -86,18 +89,30 @@ Set `CORS_ORIGINS="http://localhost:8081"` in `server/.env`, keep `EXPO_PUBLIC_A
 
 ## API
 
-All routes are under `/api`. Except signup, login, refresh and logout, requests need `Authorization: Bearer <accessToken>`. Errors are `{ "error": "message" }`.
+All routes are under `/api`. Except the sign-in routes under `/auth`, requests need `Authorization: Bearer <accessToken>`. Errors are `{ "error": "message" }`.
 
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/auth/signup` | Create account → user, access token, refresh token |
-| POST | `/auth/login` | Log in → same as signup |
+| POST | `/auth/signup` | Create account → `{ challenge }`: a code is emailed to confirm the address |
+| POST | `/auth/login` | Log in → user, access token, refresh token; or `{ challenge }` when a code is needed (unconfirmed email, 2FA) |
+| POST | `/auth/challenge/verify` | `{ challengeId, code }` → user and tokens (`/auth/web/challenge/verify` sets the web cookie instead) |
+| POST | `/auth/challenge/resend` | `{ challengeId }` → a new code (once a minute, 3 resends) |
+| POST | `/auth/password/forgot` | `{ email }` → `{ challenge }`, the same answer whether or not the account exists |
+| POST | `/auth/password/reset` | `{ challengeId, code, password }` → new password; signs out every device |
+| POST | `/auth/two-factor` | `{ enabled, password }` → turn your sign-in codes on or off (not allowed off for firm owners and admins) |
 | POST | `/auth/refresh` | `{ refreshToken }` → a new token pair (each refresh token works once) |
 | POST | `/auth/logout` | `{ refreshToken }` → revokes it |
 | POST | `/auth/web/login`, `/auth/web/refresh`, `/auth/web/logout` | The same for the client web page: the refresh token is an httpOnly, SameSite=Strict cookie |
-| GET | `/auth/me` | Current user |
-| GET | `/projects` | My projects, with my role and entry count |
-| POST | `/projects` | Create a project (you become its manager) |
+| GET | `/auth/me` | Current user, and whether sign-in codes are on or required |
+| GET | `/firms/mine` | My firm and role, or null |
+| POST | `/firms` | `{ name }` → create a firm; you're its owner (one firm per person) |
+| GET | `/firms/:id/staff` | Owners and admins: staff with their projects, open invites, the firm's projects |
+| POST | `/firms/:id/invites` | `{ role }` → a one-time 12-character code, valid 7 days (only the owner invites admins) |
+| DELETE | `/firms/:id/invites/:inviteId` | Cancel an unused code |
+| POST | `/firms/join` | `{ code }` → join the firm with the code's role |
+| PATCH / DELETE | `/firms/:id/staff/:userId` | Change a role / remove someone (also from every firm project); anyone but the owner can remove themselves |
+| GET | `/projects` | My projects (and all my firm's, for owners and admins), with my role, firm, entry count, last entry and newest photo |
+| POST | `/projects` | Create a project (you become its manager); firm owners, admins and managers create it in their firm |
 | GET | `/projects/:id` | Project with members |
 | PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers; 409 while clients follow it) |
 | POST | `/projects/:id/members` | Add someone by email (managers) |

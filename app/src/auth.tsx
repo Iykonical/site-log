@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, refreshSession, saveTokens, setSignedOutHandler } from "./lib/api";
 import { tokenStore } from "./lib/token-store";
-import type { Tokens, User } from "./lib/types";
+import type { Challenge, Tokens, User } from "./lib/types";
+
+type SignIn = (Tokens & { user: User }) | { challenge: Challenge };
 
 type AuthState =
   | { status: "loading" }
@@ -10,8 +12,13 @@ type AuthState =
   | { status: "signedIn"; user: User; offline: boolean };
 
 type AuthContextValue = AuthState & {
-  login: (email: string, password: string) => Promise<void>;
-  signup: (name: string, email: string, password: string) => Promise<void>;
+  // Each resolves to a challenge when an emailed code must be entered first, else null.
+  login: (email: string, password: string) => Promise<Challenge | null>;
+  signup: (name: string, email: string, password: string) => Promise<Challenge | null>;
+  verifyCode: (challengeId: string, code: string) => Promise<void>;
+  resendCode: (challengeId: string) => Promise<Challenge>;
+  forgotPassword: (email: string) => Promise<Challenge>;
+  resetPassword: (challengeId: string, code: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 };
 
@@ -50,13 +57,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: "signedIn", user: res.user, offline: false });
   }, []);
 
+  // A session, or the challenge to show. Servers before email codes always send a session.
+  const signIn = useCallback(
+    async (res: SignIn): Promise<Challenge | null> => {
+      if ("challenge" in res) return res.challenge;
+      await start(res);
+      return null;
+    },
+    [start],
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       ...state,
       login: async (email, password) =>
-        start(await api("/auth/login", { method: "POST", body: { email, password }, auth: false })),
+        signIn(await api<SignIn>("/auth/login", { method: "POST", body: { email, password }, auth: false })),
       signup: async (name, email, password) =>
-        start(await api("/auth/signup", { method: "POST", body: { name, email, password }, auth: false })),
+        signIn(await api<SignIn>("/auth/signup", { method: "POST", body: { name, email, password }, auth: false })),
+      verifyCode: async (challengeId, code) => {
+        await signIn(await api<SignIn>("/auth/challenge/verify", { method: "POST", body: { challengeId, code }, auth: false }));
+      },
+      resendCode: async (challengeId) =>
+        (await api<{ challenge: Challenge }>("/auth/challenge/resend", { method: "POST", body: { challengeId }, auth: false }))
+          .challenge,
+      forgotPassword: async (email) =>
+        (await api<{ challenge: Challenge }>("/auth/password/forgot", { method: "POST", body: { email }, auth: false })).challenge,
+      resetPassword: async (challengeId, code, password) => {
+        await api("/auth/password/reset", { method: "POST", body: { challengeId, code, password }, auth: false });
+      },
       logout: async () => {
         const refreshToken = await tokenStore.getRefreshToken();
         // Revoke on the server if we can; log out locally either way.
@@ -66,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await signOutLocally();
       },
     }),
-    [state, start, signOutLocally],
+    [state, signIn, signOutLocally],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,7 +1,9 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "../db.ts";
 import { checkPassword, DUMMY_HASH, hashPassword, hashRefreshToken } from "../lib/auth.ts";
+import { completeChallenge, decoyChallenge, resendChallenge, startChallenge } from "../lib/challenges.ts";
+import { finishChallenge, requiredTwoFactor, signInOrChallenge, type SignInResult } from "../lib/signin.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { endSession, rotateSession, startSession } from "../lib/sessions.ts";
 import { publicUserSelect } from "../lib/users.ts";
@@ -22,26 +24,72 @@ const signupSchema = z.object({
 
 const loginSchema = z.object({ email, password: z.string().min(1).max(72) });
 const refreshSchema = z.object({ refreshToken: z.string().min(1).max(200) });
+const challengeSchema = z.object({ challengeId: z.uuid() });
+const codeSchema = z.object({ challengeId: z.uuid(), code: z.string().trim().regex(/^\d{6}$/, "must be the 6-digit code") });
+const resetSchema = codeSchema.extend({ password: signupSchema.shape.password });
+const twoFactorSchema = z.object({ enabled: z.boolean(), password: z.string().min(1).max(72) });
+
+// The phone gets both tokens in the body; the web page keeps the refresh token in a cookie.
+const appBody = (r: SignInResult) => ("challenge" in r ? r : { user: r.user, ...r.tokens });
+const webBody = (res: Response, r: SignInResult) =>
+  "challenge" in r ? r : { user: r.user, ...webTokens(res, r.tokens) };
+
+async function checkLogin(body: unknown) {
+  const { email, password } = parse(loginSchema, body);
+  const user = await prisma.user.findUnique({ where: { email } });
+  const ok = await checkPassword(password, user?.passwordHash ?? DUMMY_HASH);
+  if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
+  return user;
+}
 
 authRouter.post("/signup", async (req, res) => {
   const { name, email, password } = parse(signupSchema, req.body);
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new HttpError(409, "An account with that email already exists");
 
-  const user = await prisma.user.create({
-    data: { name, email, passwordHash: await hashPassword(password) },
-    select: publicUserSelect,
-  });
-  res.status(201).json({ user, ...(await startSession(user.id)) });
+  // The account exists from here, but signs in only once the emailed code is entered.
+  const user = await prisma.user.create({ data: { name, email, passwordHash: await hashPassword(password) } });
+  res.status(201).json({ challenge: await startChallenge(user, "VERIFY_EMAIL") });
 });
 
+// A session, or { challenge } when a code must be entered first (unconfirmed email, 2FA).
 authRouter.post("/login", async (req, res) => {
-  const { email, password } = parse(loginSchema, req.body);
-  const user = await prisma.user.findUnique({ where: { email } });
-  const ok = await checkPassword(password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
+  res.json(appBody(await signInOrChallenge(await checkLogin(req.body))));
+});
 
-  res.json({ user: { id: user.id, email: user.email, name: user.name }, ...(await startSession(user.id)) });
+// The emailed code for a sign-in (2FA) or an email confirmation → a session.
+authRouter.post("/challenge/verify", async (req, res) => {
+  const { challengeId, code } = parse(codeSchema, req.body);
+  const ch = await completeChallenge(challengeId, code, ["VERIFY_EMAIL", "LOGIN"]);
+  res.json(appBody(await finishChallenge(ch)));
+});
+
+authRouter.post("/challenge/resend", async (req, res) => {
+  const { challengeId } = parse(challengeSchema, req.body);
+  res.json({ challenge: await resendChallenge(challengeId) });
+});
+
+// Forgot password: emails a code if the account exists. Answers the same either way.
+authRouter.post("/password/forgot", async (req, res) => {
+  const { email: address } = parse(z.object({ email }), req.body);
+  const user = await prisma.user.findUnique({ where: { email: address } });
+  res.json({ challenge: user ? await startChallenge(user, "RESET_PASSWORD") : decoyChallenge(address) });
+});
+
+// The code and a new password. Signs out every device; the user then signs in again.
+authRouter.post("/password/reset", async (req, res) => {
+  const { challengeId, code, password } = parse(resetSchema, req.body);
+  const ch = await completeChallenge(challengeId, code, ["RESET_PASSWORD"]);
+  const passwordHash = await hashPassword(password);
+  await prisma.$transaction([
+    // The code arrived by email, so the address is proven too.
+    prisma.user.update({
+      where: { id: ch.userId },
+      data: { passwordHash, emailVerifiedAt: ch.user.emailVerifiedAt ?? new Date() },
+    }),
+    prisma.session.updateMany({ where: { userId: ch.userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+  ]);
+  res.status(204).end();
 });
 
 // The app calls this when its access token expires (a 401), then retries the request.
@@ -56,19 +104,40 @@ authRouter.post("/logout", async (req, res) => {
   res.status(204).end();
 });
 
-authRouter.get("/me", requireAuth, (req, res) => {
-  res.json({ user: currentUser(req) });
+authRouter.get("/me", requireAuth, async (req, res) => {
+  const me = currentUser(req);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: me.id } });
+  const required = await requiredTwoFactor(me.id);
+  res.json({
+    user: me,
+    security: { twoFactorEnabled: user.twoFactorEnabled || required !== null, twoFactorRequiredBy: required },
+  });
+});
+
+// Turn your own sign-in codes on or off (with your password). Firm owners and admins
+// can't turn them off.
+authRouter.post("/two-factor", requireAuth, async (req, res) => {
+  const me = currentUser(req);
+  const { enabled, password } = parse(twoFactorSchema, req.body);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: me.id } });
+  if (!(await checkPassword(password, user.passwordHash))) throw new HttpError(401, "Incorrect password");
+  const required = await requiredTwoFactor(me.id);
+  if (!enabled && required) throw new HttpError(409, `Sign-in codes are required for ${required}.`);
+  await prisma.user.update({ where: { id: me.id }, data: { twoFactorEnabled: enabled } });
+  res.json({ security: { twoFactorEnabled: enabled || required !== null, twoFactorRequiredBy: required } });
 });
 
 // ---- Web (the client web page) -----------------------------------------------------
 // Same sessions as the phone, but the refresh token travels in an httpOnly cookie.
 
 authRouter.post("/web/login", async (req, res) => {
-  const { email, password } = parse(loginSchema, req.body);
-  const user = await prisma.user.findUnique({ where: { email } });
-  const ok = await checkPassword(password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
-  res.json({ user: { id: user.id, email: user.email, name: user.name }, ...webTokens(res, await startSession(user.id)) });
+  res.json(webBody(res, await signInOrChallenge(await checkLogin(req.body))));
+});
+
+authRouter.post("/web/challenge/verify", async (req, res) => {
+  const { challengeId, code } = parse(codeSchema, req.body);
+  const ch = await completeChallenge(challengeId, code, ["VERIFY_EMAIL", "LOGIN"]);
+  res.json(webBody(res, await finishChallenge(ch)));
 });
 
 // Called when the page loads (to restore the session) and when the access token expires.

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { migrate } from "../../../app/src/sync/db.ts";
 import { currentStage, progressText, stageProgress } from "../../../app/src/sync/stage-progress.ts";
-import { getProject, listEntries } from "../../../app/src/sync/store.ts";
+import { getProject, listEntries, listEntryDays, listProjects } from "../../../app/src/sync/store.ts";
+import { prisma } from "../../src/db.ts";
 import { stagesOf, type Stage } from "../../../app/src/sync/types.ts";
 import { addMember, createProject, resetDb, signUp, type TestUser } from "../helpers.ts";
 import { openNodeDb } from "./node-db.ts";
@@ -108,10 +109,31 @@ describe("stages on the phone", () => {
     await db.run("INSERT INTO outbox (kind, entryId, projectId) VALUES ('saveEntry', 'e1', 'p1')");
 
     await migrate(db);
-    expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(3);
+    expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(4);
     expect(await db.first("SELECT stageId FROM entries WHERE id = 'e1'")).toEqual({ stageId: null });
+    expect(await db.first("SELECT firm FROM projects WHERE id = 'p1'")).toEqual({ firm: null });
     expect(stagesOf((await getProject(db, "p1"))!)).toEqual([]);
     expect((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM outbox"))!.n).toBe(1);
+  });
+
+  it("lists each project with its firm, newest photo and last entry for the home screen", async () => {
+    const jean = await phone(manager);
+    await jean.sync();
+    const older = jean.takePhoto();
+    const newer = jean.takePhoto();
+    await jean.save(jean.draft(projectId, { recordedAt: "2026-12-14T08:00:00Z" }), [older]);
+    await jean.save(jean.draft(projectId, { recordedAt: "2026-12-15T08:00:00Z" }), [newer]);
+    let [item] = await listProjects(jean.db);
+    // Before upload the cover is the newest local file.
+    expect(item).toMatchObject({ firm: null, coverPhotoId: newer.id, coverLocalUri: newer.localUri, lastEntryAt: "2026-12-15T08:00:00Z" });
+
+    // A firm's name arrives with the project list.
+    const firm = await manager.post("/api/firms").send({ name: "Giant Designs" });
+    await prisma.project.update({ where: { id: projectId }, data: { orgId: firm.body.firm.id } });
+    await jean.sync();
+    [item] = await listProjects(jean.db);
+    expect(item!.firm).toBe("Giant Designs");
+    expect(await listEntryDays(jean.db)).toHaveLength(2);
   });
 
   it("brings stages and sign-offs down, and sends each entry's stage up", async () => {

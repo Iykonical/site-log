@@ -8,21 +8,29 @@ datasource db {
 }
 
 model User {
-  id              String          @id @default(uuid()) @db.Uuid
-  email           String          @unique
-  name            String
-  passwordHash    String
-  createdAt       DateTime        @default(now())
-  memberships     ProjectMember[]
-  sessions        Session[]
-  entries         Entry[]         @relation("EntryAuthor")
-  deletedEntries  Entry[]         @relation("EntryDeletedBy")
-  entryEdits      EntryVersion[]
-  invitesSent     Invite[]        @relation("InviteCreatedBy")
-  invitesUsed     Invite[]        @relation("InviteUsedBy")
-  stagesSignedOff Stage[]         @relation("StageCompletedBy")
-  stageEvents     StageEvent[]
-  weeklyEmails    WeeklyEmail[]
+  id               String          @id @default(uuid()) @db.Uuid
+  email            String          @unique
+  name             String
+  passwordHash     String
+  // Set once the owner proves the address with an emailed code (existing users: at migration).
+  emailVerifiedAt  DateTime?
+  // A code by email at each sign-in. Firm owners and admins need it whatever this says.
+  twoFactorEnabled Boolean         @default(false)
+  challenges       AuthChallenge[]
+  orgMemberships   OrgMember[]
+  orgInvitesSent   OrgInvite[]     @relation("OrgInviteCreatedBy")
+  orgInvitesUsed   OrgInvite[]     @relation("OrgInviteUsedBy")
+  createdAt        DateTime        @default(now())
+  memberships      ProjectMember[]
+  sessions         Session[]
+  entries          Entry[]         @relation("EntryAuthor")
+  deletedEntries   Entry[]         @relation("EntryDeletedBy")
+  entryEdits       EntryVersion[]
+  invitesSent      Invite[]        @relation("InviteCreatedBy")
+  invitesUsed      Invite[]        @relation("InviteUsedBy")
+  stagesSignedOff  Stage[]         @relation("StageCompletedBy")
+  stageEvents      StageEvent[]
+  weeklyEmails     WeeklyEmail[]
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -41,6 +49,9 @@ model Session {
 }
 
 model Project {
+  // The firm the project belongs to. Projects made before firms existed have none.
+  orgId         String?         @db.Uuid
+  org           Organization?   @relation(fields: [orgId], references: [id], onDelete: Restrict)
   id            String          @id @default(uuid()) @db.Uuid
   name          String
   address       String          @default("")
@@ -58,6 +69,8 @@ model Project {
   stages        Stage[]
   weeklyEmails  WeeklyEmail[]
   entries       Entry[]
+
+  @@index([orgId])
 }
 
 enum ProjectRole {
@@ -242,4 +255,75 @@ model WeeklyEmail {
   sentAt     DateTime?
 
   @@unique([projectId, userId, weekStart])
+}
+
+enum ChallengePurpose {
+  VERIFY_EMAIL
+  LOGIN
+  RESET_PASSWORD
+}
+
+// A six-digit code sent by email: to prove an address, as the second step of a
+// sign-in, or to reset a password. Only a hash of the code is stored.
+model AuthChallenge {
+  id         String           @id @default(uuid()) @db.Uuid
+  userId     String           @db.Uuid
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    ChallengePurpose
+  codeHash   String
+  attempts   Int              @default(0) // wrong codes entered
+  sends      Int              @default(1)
+  lastSentAt DateTime         @default(now())
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime         @default(now())
+
+  @@index([userId])
+}
+
+// A building firm. Its owner and admins manage every project in it and its staff.
+model Organization {
+  id        String      @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime    @default(now())
+  members   OrgMember[]
+  projects  Project[]
+  invites   OrgInvite[]
+}
+
+enum OrgRole {
+  OWNER // one per firm; made it
+  ADMIN // manages staff and every project
+  MANAGER // runs the projects they're added to
+  SUPERVISOR // logs on the projects they're added to
+}
+
+model OrgMember {
+  orgId     String       @db.Uuid
+  userId    String       @db.Uuid
+  role      OrgRole
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@id([orgId, userId])
+  @@index([userId])
+}
+
+// A one-time link to join a firm's staff with a set role. Only the token's hash is kept.
+model OrgInvite {
+  id          String       @id @default(uuid()) @db.Uuid
+  orgId       String       @db.Uuid
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  role        OrgRole
+  tokenHash   String       @unique
+  createdById String       @db.Uuid
+  createdBy   User         @relation("OrgInviteCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  usedById    String?      @db.Uuid
+  usedBy      User?        @relation("OrgInviteUsedBy", fields: [usedById], references: [id], onDelete: SetNull)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([orgId])
 }

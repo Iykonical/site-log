@@ -23,6 +23,7 @@ export type ServerProject = {
   site: Site | null;
   role: Role;
   stages?: Stage[]; // absent from servers older than stages
+  firm?: string | null; // absent from servers older than firms
 };
 
 export type ServerEntry = {

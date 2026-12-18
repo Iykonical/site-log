@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/db.ts";
-import { addMember, app, createEntry, createProject, entryBody, fakeJpeg, resetDb, signUp, type TestUser } from "./helpers.ts";
+import { addMember, app, createEntry, createProject, entryBody, fakeJpeg, lastCode, resetDb, signUp, type TestUser } from "./helpers.ts";
 
 // Week 2: invite links, the read-only client role, entry history, and web sessions.
 
@@ -19,10 +19,17 @@ async function invite(manager: TestUser, projectId: string) {
 
 // Accepts an invite as a new client and returns request helpers with their token.
 async function acceptAsNewClient(token: string, name = "Chidi") {
+  const email = `${name.toLowerCase()}@client.test`;
+  const accepted = await request(app).post(`/api/invites/${token}/accept`).send({ name, email, password: "password123" });
+  expect(accepted.status).toBe(200);
+  // A new account confirms its email with the emailed code before it's signed in.
+  expect(accepted.body.challenge).toMatchObject({ purpose: "VERIFY_EMAIL", email: expect.stringMatching(/^\w\*+@client\.test$/) });
+  expect(accepted.body.accessToken).toBeUndefined();
   const res = await request(app)
-    .post(`/api/invites/${token}/accept`)
-    .send({ name, email: `${name.toLowerCase()}@client.test`, password: "password123" });
+    .post("/api/auth/web/challenge/verify")
+    .send({ challengeId: accepted.body.challenge.id, code: lastCode(email) });
   expect(res.status).toBe(200);
+  res.body.projectId = accepted.body.projectId;
   const auth = (t: request.Test) => t.set("Authorization", `Bearer ${res.body.accessToken}`);
   return {
     res,

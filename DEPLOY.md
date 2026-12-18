@@ -50,6 +50,10 @@ This is the one thing tests can't prove for you (they mock R2):
 
 If the upload fails, the Render log shows the R2 error: usually a wrong Account ID, or a token without write access to that bucket.
 
+## 5a. Email codes need email set up
+
+Signup, password reset, and sign-in for firm owners and admins all send a 6-digit code by email, through the same sender as the weekly email (5b). Without a sender the API answers 503 to those steps in production (in development the code is printed in the API's console instead). Accounts that existed before email codes are treated as confirmed, so nobody is locked out by the upgrade.
+
 ## 5b. Weekly client email
 
 The API sends clients a summary every Monday at 07:00 Nigerian time. Render's free plan has no scheduled jobs, so a GitHub Actions schedule (`.github/workflows/weekly-email.yml`) calls the API. The API sends through **Resend** if it's set up (needs your own domain), otherwise through a **Gmail account** (no domain needed). Set up one of the two, then the Monday schedule.
