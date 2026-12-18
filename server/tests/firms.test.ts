@@ -218,3 +218,37 @@ describe("sign-in codes for firm owners and admins", () => {
     expect((await login("bola@example.com")).body.challenge.purpose).toBe("LOGIN");
   });
 });
+
+describe("moving a project into the firm", () => {
+  it("lets a project's manager who runs the firm bring it in, and then admins see it", async () => {
+    const ada = await signUp("Ada");
+    const old = await createProject(ada, "Old Site"); // made before the firm
+    const firmId = await createFirm(ada);
+    const chi = await signUp("Chi");
+    await join(chi, firmId, ada, "ADMIN");
+    expect((await chi.get(`/api/projects/${old}`)).status).toBe(404);
+
+    expect((await ada.post(`/api/firms/${firmId}/projects/${old}`)).status).toBe(200);
+    expect((await chi.get(`/api/projects/${old}`)).body.project.role).toBe("MANAGER");
+    expect((await ada.get("/api/projects")).body.projects[0].firm).toBe("Giant Designs");
+    expect((await ada.post(`/api/firms/${firmId}/projects/${old}`)).status).toBe(409); // already in
+  });
+
+  it("refuses supervisors, people outside the firm, and projects you don't manage", async () => {
+    const ada = await signUp("Ada");
+    const firmId = await createFirm(ada);
+    const dayo = await signUp("Dayo");
+    await join(dayo, firmId, ada, "SUPERVISOR");
+    const dayos = await createProject(dayo, "Dayo's House"); // supervisors' own projects stay outside
+    expect((await dayo.post(`/api/firms/${firmId}/projects/${dayos}`)).status).toBe(403);
+
+    const eze = await signUp("Eze");
+    const ezes = await createProject(eze, "Eze's House");
+    expect((await eze.post(`/api/firms/${firmId}/projects/${ezes}`)).status).toBe(404); // not staff
+    expect((await ada.post(`/api/firms/${firmId}/projects/${ezes}`)).status).toBe(404); // not her project
+    await addMember(eze, ezes, ada, "SUPERVISOR");
+    expect((await ada.post(`/api/firms/${firmId}/projects/${ezes}`)).status).toBe(403); // on it, but not a manager
+    expect(await prisma.project.count({ where: { orgId: firmId } })).toBe(0);
+  });
+});
+

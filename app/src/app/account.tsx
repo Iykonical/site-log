@@ -6,9 +6,9 @@ import { api, errorMessage } from "../lib/api";
 import { FIRM_ROLES } from "../lib/firm";
 import type { Firm, Security } from "../lib/types";
 import { useRemote } from "../lib/use-remote";
-import { useDb } from "../sync/local";
+import { useDb, useLocalQuery } from "../sync/local";
 import { deleteAllPhotoFiles } from "../sync/photo-files";
-import { pendingChangeCount, wipeLocalData } from "../sync/store";
+import { listProjects, pendingChangeCount, wipeLocalData } from "../sync/store";
 import { requestSync, stopSync } from "../sync/sync-service";
 import { Banner, Button, Card, colors, confirm, Field, Pill, Row, SectionTitle } from "../ui";
 
@@ -43,6 +43,7 @@ export default function AccountScreen() {
         <>
           <SectionTitle>Firm</SectionTitle>
           {data.firm ? <FirmCard firm={data.firm} onChange={load} /> : <NoFirm onChange={load} />}
+          {data.firm && data.firm.role !== "SUPERVISOR" && <OutsideProjects firm={data.firm} />}
           <SectionTitle>Security</SectionTitle>
           <TwoFactor security={data.security} onChange={(security) => setData({ ...data, security })} />
         </>
@@ -96,6 +97,51 @@ function FirmCard({ firm, onChange }: { firm: Firm; onChange: () => void }) {
         </Text>
       )}
       {firm.role !== "OWNER" && <Row icon="log-out" title="Leave the firm" tone="danger" onPress={leave} />}
+    </Card>
+  );
+}
+
+// Projects you manage that aren't in the firm (made before it existed, or on your own).
+// Moving one lets the firm's owner and admins manage it; its team and clients stay.
+function OutsideProjects({ firm }: { firm: Firm }) {
+  const projects = useLocalQuery(listProjects, []);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const outside = (projects ?? []).filter((p) => !p.firm && p.role === "MANAGER");
+  if (outside.length === 0) return null;
+
+  async function move(id: string, name: string) {
+    const ok = await confirm(
+      `Move ${name} into ${firm.name}?`,
+      "The firm's owner and admins will see and manage it. Its team and clients stay as they are. This can't be undone in the app.",
+      "Move",
+    );
+    if (!ok) return;
+    setBusy(id);
+    setError(null);
+    try {
+      await api(`/firms/${firm.id}/projects/${id}`, { method: "POST" });
+      await requestSync(); // brings the firm name down to this phone
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card>
+      <Text style={styles.cardTitle}>Projects outside the firm</Text>
+      <Text style={styles.muted}>{`You manage these, but ${firm.name} can't see them yet.`}</Text>
+      {error && <Banner>{error}</Banner>}
+      {outside.map((p) => (
+        <View key={p.id} style={styles.outsideRow}>
+          <Text style={styles.outsideName} numberOfLines={1}>
+            {p.name}
+          </Text>
+          <Button title="Move in" variant="secondary" icon="briefcase" onPress={() => move(p.id, p.name)} loading={busy === p.id} />
+        </View>
+      ))}
     </Card>
   );
 }
@@ -273,4 +319,6 @@ const styles = StyleSheet.create({
   firmHead0: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   firmName: { fontSize: 18, fontWeight: "700", color: colors.text, flexShrink: 1 },
   buttons: { flexDirection: "row", gap: 10, marginTop: 4 },
+  outsideRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 8 },
+  outsideName: { flex: 1, fontSize: 16, fontWeight: "600", color: colors.text },
 });

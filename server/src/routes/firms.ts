@@ -3,6 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { OrgRole } from "../../generated/prisma/client.ts";
 import { prisma } from "../db.ts";
+import { requireManager } from "../lib/access.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
 import { parse } from "../lib/validate.ts";
@@ -171,6 +172,23 @@ firmsRouter.post("/join", async (req, res) => {
       throw err;
     });
   res.json({ firm: { id: invite.org.id, name: invite.org.name, role: invite.role } });
+});
+
+// Moves a project made outside the firm into it. The caller must manage the project and
+// be on the firm's staff as owner, admin or manager. From then on the firm's owner and
+// admins manage it too; its team and clients stay as they are. There is no moving out.
+firmsRouter.post("/:firmId/projects/:projectId", async (req, res) => {
+  const user = currentUser(req);
+  const firmId = idParam(req.params.firmId, "Firm");
+  const projectId = idParam(req.params.projectId, "Project");
+  const me = await prisma.orgMember.findUnique({ where: { orgId_userId: { orgId: firmId, userId: user.id } } });
+  if (!me) throw notFound();
+  if (me.role === "SUPERVISOR") throw new HttpError(403, "Only the firm's owner, admins and managers can move projects into it");
+  await requireManager(projectId, user.id);
+  // Only a project that's in no firm moves: checked in the update itself.
+  const moved = await prisma.project.updateMany({ where: { id: projectId, orgId: null }, data: { orgId: firmId } });
+  if (moved.count === 0) throw new HttpError(409, "This project already belongs to a firm");
+  res.json({ project: { id: projectId, firmId } });
 });
 
 firmsRouter.patch("/:firmId/staff/:userId", async (req, res) => {

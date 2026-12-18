@@ -110,6 +110,7 @@ All routes are under `/api`. Except the sign-in routes under `/auth`, requests n
 | POST | `/firms/:id/invites` | `{ role }` → a one-time 12-character code, valid 7 days (only the owner invites admins) |
 | DELETE | `/firms/:id/invites/:inviteId` | Cancel an unused code |
 | POST | `/firms/join` | `{ code }` → join the firm with the code's role |
+| POST | `/firms/:id/projects/:projectId` | Move a project you manage (made outside the firm) into it; owners, admins and managers only, and there's no moving out |
 | PATCH / DELETE | `/firms/:id/staff/:userId` | Change a role / remove someone (also from every firm project); anyone but the owner can remove themselves |
 | GET | `/projects` | My projects (and all my firm's, for owners and admins), with my role, firm, entry count, last entry and newest photo |
 | POST | `/projects` | Create a project (you become its manager); firm owners, admins and managers create it in their firm |
