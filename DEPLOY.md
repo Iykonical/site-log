@@ -50,29 +50,49 @@ This is the one thing tests can't prove for you (they mock R2):
 
 If the upload fails, the Render log shows the R2 error: usually a wrong Account ID, or a token without write access to that bucket.
 
-## 5b. Weekly client email: Resend and GitHub Actions
+## 5b. Weekly client email
 
-The API sends clients a summary every Monday at 07:00 Nigerian time. Render's free plan has no scheduled jobs, so a GitHub Actions schedule (`.github/workflows/weekly-email.yml`) calls the API, which sends the emails through Resend.
+The API sends clients a summary every Monday at 07:00 Nigerian time. Render's free plan has no scheduled jobs, so a GitHub Actions schedule (`.github/workflows/weekly-email.yml`) calls the API. The API sends through **Resend** if it's set up (needs your own domain), otherwise through a **Gmail account** (no domain needed). Set up one of the two, then the Monday schedule.
+
+### Without a domain: a Gmail account
+
+Render's free plan blocks the usual mail ports, so this uses the Gmail API over HTTPS.
+
+1. **Make a Gmail account just for this**, e.g. `sitelog.updates@gmail.com`, so your own inbox stays separate. Clients will see this address.
+2. **Google Cloud project:** at console.cloud.google.com, signed in as that account, create a project (e.g. "Site Log email"). Then **APIs & Services → Library**, search "Gmail API", **Enable**.
+3. **Sign-in screen (Google Auth Platform → Branding / Audience):** app name "Site Log", your support email. For the audience:
+   - If **Personal** is offered, choose it: no review, no warning screen, and the key doesn't expire.
+   - Otherwise choose **External**, then press **Publish app** so it's **In production**. Don't leave it in **Testing**: Google expires the key after 7 days there, and the emails would stop.
+4. **Data access → Add or remove scopes:** add `https://www.googleapis.com/auth/gmail.send` (send only; it can't read the inbox).
+5. **Clients → Create client:** type **Desktop app**, name "Site Log". Keep the client ID and secret open.
+6. **On your Mac:**
+   ```bash
+   cd "/Users/m5/Documents/Project 2/site-log/server" && npm run gmail:auth
+   ```
+   Paste the client ID and secret when asked. The browser opens Google's sign-in: sign in as the sending account. If Google says **"Google hasn't verified this app"**, it's your own app: click **Advanced → Go to Site Log (unsafe)**, then allow sending email. Back in the terminal, give a test address: you should get "Site Log test email" (check spam too). The script then prints four values.
+7. **Render → site-log-api → Environment:** add `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` and `EMAIL_FROM` with the printed values. Don't paste them anywhere else.
+
+Gmail allows about 500 emails a day. If the Monday job ever reports `Gmail sign-in failed … invalid_grant`, the key was revoked or expired (changing the account's password does this): run step 6 again and replace `GMAIL_REFRESH_TOKEN`.
+
+**Moving to your own domain later:** set up Resend (below) and add its values. Resend takes over as soon as `RESEND_API_KEY` is set; then remove the four Gmail values.
+
+### With a domain: Resend
 
 1. **Resend:** sign up at resend.com. Under **Domains**, add a domain you own (e.g. `updates.yourdomain.com`) and add the DNS records it shows (TXT, and MX or CNAME) at your DNS provider. If the DNS is on Cloudflare, leave CNAME records unproxied (grey cloud). Wait until the domain shows **Verified**. Resend needs a verified domain to send to real clients.
 2. **Resend API key:** **API Keys → Create**, with sending access only.
-3. **A shared secret** for the scheduler, made on your computer (don't paste it anywhere but the two places below):
+3. **Render → site-log-api → Environment:** add `RESEND_API_KEY` (the key) and `EMAIL_FROM` (e.g. `Site Log <updates@updates.yourdomain.com>`, on the verified domain).
+
+Free plan: 100 emails a day and 3,000 a month (Resend's documented limits).
+
+### The Monday schedule (either way)
+
+1. **A shared secret**, made on your computer (paste it only into the two places below):
    ```bash
    openssl rand -hex 32
    ```
-4. **Render → site-log-api → Environment**, add:
-
-   | Key | Value |
-   |---|---|
-   | `RESEND_API_KEY` | the Resend key |
-   | `EMAIL_FROM` | e.g. `Site Log <updates@updates.yourdomain.com>`, on the verified domain |
-   | `JOBS_SECRET` | the secret from step 3 |
-   | `PUBLIC_URL` | `https://site-log-api.onrender.com` (set by `render.yaml`) |
-
-5. **GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret**, add `SITE_LOG_API_URL` (`https://site-log-api.onrender.com`) and `JOBS_SECRET` (the same secret).
-6. **Test it:** GitHub → **Actions → Weekly client email → Run workflow**. The run's log ends with `{"week":…,"sent":N,"skipped":…,"failed":0}`. Running it again sends nothing new (`skipped`): each client gets each week's email once.
-
-Free plan: 100 emails a day and 3,000 a month (Resend's documented limits); one email per client per week is far below that.
+2. **Render → site-log-api → Environment:** add `JOBS_SECRET` (the secret) and check `PUBLIC_URL` is `https://site-log-api.onrender.com` (set by `render.yaml`).
+3. **GitHub → the repository → Settings → Secrets and variables → Actions → New repository secret:** add `SITE_LOG_API_URL` (`https://site-log-api.onrender.com`) and `JOBS_SECRET` (the same secret).
+4. **Test it:** GitHub → **Actions → Weekly client email → Run workflow**. The run's log ends with `{"week":…,"sent":N,"skipped":…,"failed":0}`. Running it again sends nothing new (`skipped`): each client gets each week's email once.
 
 ## 6. Android app: EAS Build
 

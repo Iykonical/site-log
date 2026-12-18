@@ -27,7 +27,7 @@ function requireJobSecret(req: Request) {
 jobsRouter.post("/weekly-email", async (req, res) => {
   requireJobSecret(req);
   const mailer = getMailer();
-  if (!mailer) throw new HttpError(503, "Email sending is not configured (RESEND_API_KEY and EMAIL_FROM)");
+  if (!mailer) throw new HttpError(503, "Email sending is not configured (Resend or Gmail settings, and EMAIL_FROM)");
   res.json(await sendWeeklyEmails(new Date(), mailer));
 });
 

@@ -34,17 +34,27 @@ export const envSchema = z
     // verified in Resend, e.g. "Site Log <updates@example.com>".
     RESEND_API_KEY: z.string().min(1).optional(),
     EMAIL_FROM: z.string().min(3).optional(),
+    // Or, with no domain yet, through a Gmail account (Gmail API; see DEPLOY.md). Then
+    // EMAIL_FROM is that account, e.g. "Site Log <sitelog.updates@gmail.com>".
+    GMAIL_CLIENT_ID: z.string().min(1).optional(),
+    GMAIL_CLIENT_SECRET: z.string().min(1).optional(),
+    GMAIL_REFRESH_TOKEN: z.string().min(1).optional(),
     // Development: write emails as HTML files here instead of sending them.
     EMAIL_PREVIEW_DIR: z.string().min(1).optional(),
     // Shared with the scheduler (GitHub Actions) that starts the Monday email job.
     JOBS_SECRET: z.string().min(32, "must be at least 32 characters").optional(),
   })
   .superRefine((env, ctx) => {
-    if (env.RESEND_API_KEY && env.NODE_ENV === "production" && env.PUBLIC_URL.includes("localhost")) {
+    const sends = Boolean(env.RESEND_API_KEY || env.GMAIL_REFRESH_TOKEN);
+    if (sends && env.NODE_ENV === "production" && env.PUBLIC_URL.includes("localhost")) {
       ctx.addIssue({ code: "custom", path: ["PUBLIC_URL"], message: "must be the API's public address when emails are sent" });
     }
-    if (env.RESEND_API_KEY && !env.EMAIL_FROM) {
-      ctx.addIssue({ code: "custom", path: ["EMAIL_FROM"], message: "required when RESEND_API_KEY is set" });
+    if (sends && !env.EMAIL_FROM) {
+      ctx.addIssue({ code: "custom", path: ["EMAIL_FROM"], message: "required when sending email" });
+    }
+    if (Boolean(env.GMAIL_CLIENT_ID) !== Boolean(env.GMAIL_REFRESH_TOKEN)) {
+      const missing = env.GMAIL_CLIENT_ID ? "GMAIL_REFRESH_TOKEN" : "GMAIL_CLIENT_ID";
+      ctx.addIssue({ code: "custom", path: [missing], message: "Gmail sending needs both GMAIL_CLIENT_ID and GMAIL_REFRESH_TOKEN" });
     }
     const r2 = [env.R2_ACCOUNT_ID, env.R2_ACCESS_KEY_ID, env.R2_SECRET_ACCESS_KEY, env.R2_BUCKET];
     const set = r2.filter(Boolean).length;

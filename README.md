@@ -30,7 +30,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - When the same entry was changed on two devices, the app shows both versions and you choose
 - A status line on every screen says whether everything has reached the server
 - **PDF progress reports** for any period up to 31 days: stages and sign-offs, every entry with its stage, warnings and photos, grouped by day, and a list of deleted entries; shared from the phone by email, WhatsApp or Files
-- **Weekly client email** every Monday: last week's updates, the current stage, sign-offs, warnings, deletions and up to six photos. Clients can stop it with one click or from the web page
+- **Weekly client email** every Monday: last week's updates, the current stage, sign-offs, warnings, deletions and up to six photos. Clients can stop it with one click or from the web page. Sent through Resend, or through a Gmail account (Gmail API) until there's a domain
 - A project that clients follow can't be deleted until they're removed from it
 
 ## Tech stack

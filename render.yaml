@@ -40,6 +40,13 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Or, with no domain yet, a Gmail account (see DEPLOY.md). Entered in the dashboard.
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
       # Shared with the GitHub Actions schedule that starts the Monday job.
       - key: JOBS_SECRET
         sync: false

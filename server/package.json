@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.sync.json",
     "db:migrate": "prisma migrate dev",
     "db:generate": "prisma generate",
+    "gmail:auth": "tsx scripts/gmail-auth.ts",
     "postinstall": "prisma generate"
   },
   "overrides": {

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { env } from "../env.ts";
+import { gmailMailer } from "./gmail.ts";
 
 export type Email = {
   to: string;
@@ -14,7 +15,7 @@ export type Email = {
 };
 
 export interface Mailer {
-  readonly kind: "resend" | "preview" | "memory";
+  readonly kind: "resend" | "gmail" | "preview" | "memory";
   send(email: Email): Promise<{ id: string }>;
 }
 
@@ -91,7 +92,16 @@ export function setMailer(mailer: Mailer | null | undefined) {
 
 export function getMailer(): Mailer | null {
   if (override !== undefined) return override;
+  // Resend once there's a verified domain; until then, a Gmail account.
   if (env.RESEND_API_KEY && env.EMAIL_FROM) return resendMailer(env.RESEND_API_KEY, env.EMAIL_FROM);
+  if (env.GMAIL_CLIENT_ID && env.GMAIL_REFRESH_TOKEN && env.EMAIL_FROM) {
+    const creds = {
+      clientId: env.GMAIL_CLIENT_ID,
+      clientSecret: env.GMAIL_CLIENT_SECRET,
+      refreshToken: env.GMAIL_REFRESH_TOKEN,
+    };
+    return gmailMailer(creds, env.EMAIL_FROM);
+  }
   if (env.EMAIL_PREVIEW_DIR) return previewMailer(env.EMAIL_PREVIEW_DIR);
   return null;
 }
