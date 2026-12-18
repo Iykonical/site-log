@@ -22,10 +22,13 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - Sign up and log in; the session survives app restarts and refreshes itself
 - **Email codes:** a 6-digit code by email confirms the address at signup and resets a forgotten password (app and client web page)
 - **Opening:** the logo and tagline while the app checks the saved sign-in, then (first time on a phone only) a five-slide feature tour with Skip, then the welcome choices. The logo's icons are drawn by `app/scripts/make-icons.mjs`; vector masters are in `app/assets/logo/`
-- **Welcome screen:** new people first choose "We're a building firm", "I'm joining my firm" (invite code, checked before the account is made) or "I work on my own", so firm staff don't end up with personal accounts
+- **Welcome screen:** new people first choose "We're a building firm", "I'm joining my firm" (invite code, checked before the account is made), "I work on my own" or "I'm a client" (the code from their builder's email), so firm staff don't end up with personal accounts
 - **Firms:** a building firm signs up with an owner, invites staff (admin, manager, supervisor) with one-time codes, and chooses who works on which project. Owners and admins see and manage every project of the firm; removing someone takes them off all of its projects
 - **Sign-in codes (2FA) by email:** required for firm owners and admins, optional for everyone else
 - Projects with managers, supervisors and read-only clients
+- **Adding a client, by email only:** a manager enters the client's name and email in the app; the server emails a one-time code (and a link to the web page) that works for 7 days and only for that email. The manager never sees or forwards the code. Adding the same email again sends a new code and cancels the old one; unused invites can be cancelled
+- **Client approvals:** a client approves a signed-off stage, recorded with their name and the time. If the stage is reopened and signed off again, it needs approving again. Managers get an email
+- **Client queries:** a client asks the builder a question about the project, a stage or an entry. Managers get an email; anyone on the team answers in the app, and the client gets an email. The person who asked or a manager marks it resolved; a later reply opens it again. Everything stays on record
 - A timeline of each site's entries, grouped by day
 - **Building stages** (site preparation, foundation, blockwork, roofing… editable per project): every entry is tagged with its stage; each stage shows day N of its planned duration and whether it's behind; a manager signs a stage off with the photos that show it finished, and can reopen it only with a recorded reason
 - New entries with a note, camera photos (no gallery uploads), and the phone's GPS position
@@ -33,7 +36,7 @@ An offline-first app for logging daily progress on construction sites. Superviso
 - **Works with no signal.** Entries, edits, deletions and photos save on the phone instantly and upload in the background when there's a connection. The app opens and shows every project offline.
 - Edit and delete entries (managers: any entry; supervisors: their own). Every earlier version is kept, and deleted entries stay visible as deleted
 - **Evidence checks clients can see:** entries logged outside the site's radius, a simulated (fake) GPS location, or no location are flagged; each entry shows both the phone's time and the time the server received it; the exact same photo can't be uploaded twice
-- **Client web page** (`/portal`): a manager shares a one-time invite link (e.g. on WhatsApp); the client sees the timeline, photos, warnings, edit history and PDF reports in a browser, with no app to install
+- **Client web page** (`/portal`): the same as the client's view in the app, in a browser with no app to install: the timeline, photos, warnings, edit history, PDF reports, approvals and queries. The invite email's link opens it with the code filled in
 - When the same entry was changed on two devices, the app shows both versions and you choose
 - A status line on every screen says whether everything has reached the server
 - **PDF progress reports** for any period up to 31 days: stages and sign-offs, every entry with its stage, warnings and photos, grouped by day, and a list of deleted entries; shared from the phone by email, WhatsApp or Files
@@ -121,9 +124,12 @@ All routes are under `/api`. Except the sign-in routes under `/auth`, requests n
 | POST | `/projects` | Create a project (you become its manager); firm owners, admins and managers create it in their firm |
 | GET | `/projects/:id` | Project with members |
 | PATCH / DELETE | `/projects/:id` | Rename, set the site location `{ site: { latitude, longitude, radiusM } }` / delete (managers; 409 while clients follow it) |
-| POST | `/projects/:id/members` | Add someone by email (managers) |
-| POST | `/projects/:id/invites` | One-time client invite link, valid 7 days (managers) |
-| GET / POST | `/invites/:token`, `/invites/:token/accept` | What the invite is for / accept it with a new or existing account (becomes a read-only client) |
+| POST | `/projects/:id/members` | Add a manager or supervisor by email (managers). Clients are added with an invite instead |
+| GET / POST | `/projects/:id/invites` | Clients invited but not joined yet / `{ name, email }` → emails the client a one-time code, valid 7 days (managers). 409 if that email already follows the project; 502 if the email couldn't be sent (nothing is saved) |
+| DELETE | `/projects/:id/invites/:inviteId` | Cancel an unused invite (managers) |
+| POST | `/client-invites/check` | `{ code }` → the project, builder and invited email, and whether that email has an account |
+| POST | `/client-invites/accept`, `/client-invites/web/accept` | `{ code, password, name? }`: create the account (or check the existing one's password) and join as a read-only client; signs in (app tokens / web cookie) |
+| POST | `/client-invites/redeem` | `{ code }`: a signed-in client adds another project; the code must be for their email |
 | PATCH / DELETE | `/projects/:id/members/:userId` | Change role (managers) / remove (managers, or yourself to leave) |
 | PUT | `/projects/:id/entries/:entryId` | Create or update an entry; send `baseVersion` when updating |
 | DELETE | `/projects/:id/entries/:entryId` | Delete an entry (optional `?baseVersion=`). It stays visible to readers as deleted, with who deleted it |
@@ -134,6 +140,11 @@ All routes are under `/api`. Except the sign-in routes under `/auth`, requests n
 | POST | `/projects/:id/stages/:stageId/complete` | Sign off with `{ photoIds, note }`; photos must come from the stage's own entries (managers) |
 | POST | `/projects/:id/stages/:stageId/reopen` | `{ reason }` (managers) |
 | GET | `/projects/:id/stages/:stageId/events` | Every sign-off and reopening |
+| POST | `/projects/:id/stages/:stageId/approve` | A client approves the current sign-off (clients; 409 if not signed off; repeating it is harmless) |
+| GET / POST | `/projects/:id/queries` | Queries, open first, with replies / ask one `{ body, stageId?, entryId? }` (clients) |
+| GET | `/projects/:id/queries/:queryId` | One query and its replies |
+| POST | `/projects/:id/queries/:queryId/replies` | `{ body }`: anyone on the project; opens a resolved query again |
+| POST | `/projects/:id/queries/:queryId/resolve` | Managers, or the person who asked |
 | GET | `/projects/:id/changes?since=N` | Every entry changed after change number N, including deletions |
 | PUT | `/entries/:entryId/photos/:photoId` | Upload a photo (raw JPEG, PNG or WebP body, max 8 MB). 422 if the exact image was uploaded before |
 | GET | `/photos/:photoId` | Download a photo. Single photos can't be deleted; they go only with their entry |
