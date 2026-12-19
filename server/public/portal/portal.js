@@ -5,6 +5,7 @@ import { currentStage, localDay, progressText, stageProgress } from "./stage-pro
 
 const main = document.getElementById("main");
 const signOutButton = document.getElementById("signout");
+const plansButton = document.getElementById("plans");
 const viewer = document.getElementById("viewer");
 
 let accessToken = null; // kept in memory only; the refresh token is an httpOnly cookie
@@ -46,11 +47,15 @@ const longDay = (ymd) =>
 
 // ---- API ---------------------------------------------------------------------------
 class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, body = {}) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
+
+// The server refused something because of the plan (402, code plan_limit).
+const isPlanLimit = (err) => err instanceof ApiError && err.body.code === "plan_limit";
 
 async function rawFetch(path, { method = "GET", body } = {}) {
   const headers = {};
@@ -84,7 +89,7 @@ async function api(path, options = {}, as = "json") {
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, data.error ?? `Something went wrong (${res.status})`);
+    throw new ApiError(res.status, data.error ?? `Something went wrong (${res.status})`, data);
   }
   if (res.status === 204) return null;
   return as === "blob" ? res.blob() : res.json();
@@ -349,8 +354,14 @@ function showInviteAccount(code, invite) {
   );
 }
 
+// The Plans link is for people who run or log sites; clients never pay.
+function updatePlansButton(projects) {
+  plansButton.hidden = !projects.some((p) => p.role !== "CLIENT");
+}
+
 async function showProjects() {
   const { projects } = await api("/projects");
+  updatePlansButton(projects);
   if (projects.length === 1) return showProject(projects[0].id);
   show(
     el("h1", {}, "Your projects"),
@@ -410,6 +421,7 @@ async function showProject(projectId) {
     loadAllEntries(projectId),
     api("/projects"),
   ]);
+  updatePlansButton(projects);
 
   // Newest site day first; within a day, newest first.
   entries.sort((a, b) => (a.date === b.date ? b.recordedAt.localeCompare(a.recordedAt) : b.date.localeCompare(a.date)));
@@ -629,7 +641,7 @@ function queriesPanel(projectId, role) {
       const { queries, open } = await api(`/projects/${projectId}/queries`);
       count.textContent = queries.length ? `${open} open` : "";
       list.replaceChildren(
-        ...nodesOf(
+        ...nodesOf([
           queries.length
             ? queries.map((q) => queryCard(projectId, role, q, load))
             : el(
@@ -639,7 +651,7 @@ function queriesPanel(projectId, role) {
                   ? "No queries yet. Ask the builder anything about the build; the conversation stays on record."
                   : "No queries from clients yet.",
               ),
-        ),
+        ]),
       );
     } catch (err) {
       list.replaceChildren(el("p", { class: "error small" }, err.message));
@@ -856,6 +868,7 @@ function reportForm(project) {
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const weekAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
   const box = errorBox();
+  const plansLink = el("button", { class: "link", hidden: true, onclick: () => showPlans().catch(fail) }, "See plans");
   const form = el(
     "form",
     { class: "row" },
@@ -866,7 +879,11 @@ function reportForm(project) {
   onSubmit(form, box, async (data) => {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const query = new URLSearchParams({ from: data.get("from"), to: data.get("to"), tz });
-    const blob = await api(`/projects/${project.id}/report?${query}`, {}, "blob");
+    plansLink.hidden = true;
+    const blob = await api(`/projects/${project.id}/report?${query}`, {}, "blob").catch((err) => {
+      plansLink.hidden = !isPlanLimit(err);
+      throw err;
+    });
     const url = URL.createObjectURL(blob);
     const link = el("a", { href: url, download: `${project.name}-${data.get("from")}-to-${data.get("to")}.pdf` });
     document.body.append(link);
@@ -874,7 +891,106 @@ function reportForm(project) {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   });
-  return el("section", { class: "card" }, form, box);
+  return el("section", { class: "card" }, form, box, plansLink);
+}
+
+// ---- plans ---------------------------------------------------------------------------
+// The caller's plan (their firm's, or their own), what of it is used, and the plans on
+// offer. Nothing is bought here: a request reaches Site Log, which emails an invoice and
+// changes the plan once it's paid.
+const naira = (n) => `₦${n.toLocaleString("en-NG")}`;
+const priceLabel = (p) => (p.priceNgn === null ? "From ₦150,000 a month" : p.priceNgn === 0 ? "Free" : `${naira(p.priceNgn)} a month`);
+const shortDate = (iso) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function planFeatures(p) {
+  return [
+    p.sites === null ? "7 or more active sites, agreed with you" : count(p.sites, "active site", "active sites"),
+    p.staff === null ? "Unlimited staff" : `${p.staff} staff`,
+    p.clientsPerSite === null ? "Unlimited clients" : `${count(p.clientsPerSite, "client", "clients")} per site`,
+    "Every trust check, stages, approvals and questions",
+    ...(p.reports ? ["PDF reports", "Monday email to clients"] : []),
+    ...(p.admins ? ["Firm admins"] : []),
+  ];
+}
+
+async function showPlans() {
+  const info = await api("/plan");
+  const whose = info.owner.kind === "firm" ? info.owner.name : "Your account";
+  const { limits, usage } = info;
+  const recent = info.lastRequest && Date.now() - Date.parse(info.lastRequest.createdAt) < 7 * 86_400_000 ? info.lastRequest : null;
+  const nameOf = (id) => info.plans.find((p) => p.id === id)?.name ?? id;
+
+  const current = el(
+    "section",
+    { class: "card" },
+    el("div", { class: "muted small" }, whose),
+    el("h1", {}, `${limits.name} plan`),
+    info.paidUntil && el("div", { class: "notice small" }, `Paid until ${shortDate(info.paidUntil)}`),
+    info.lapsed && el("p", { class: "warn" }, "Your paid plan has ended, so you're on Free until it's renewed. Nothing has been deleted."),
+    el(
+      "p",
+      {},
+      limits.sites === null
+        ? count(usage.activeSites, "active site", "active sites")
+        : `${usage.activeSites} of ${count(limits.sites, "active site", "active sites")}`,
+    ),
+    limits.sites !== null &&
+      el("div", { class: "bar" }, el("div", { class: "bar-fill", style: `width:${Math.min(100, Math.round((usage.activeSites / limits.sites) * 100))}%` })),
+    usage.staff !== null && el("p", { class: "muted small" }, limits.staff === null ? `${usage.staff} staff` : `${usage.staff} of ${limits.staff} staff`),
+  );
+
+  const card = (p) => {
+    const isCurrent = p.id === info.plan;
+    const box = errorBox();
+    const canAsk = info.canChange && p.id !== "FREE" && !isCurrent;
+    const form = el(
+      "form",
+      { hidden: true },
+      el("label", {}, "Anything we should know? (optional)", el("textarea", { name: "message", rows: 2, maxlength: 1000 })),
+      el("button", { type: "submit", class: "primary" }, "Send request"),
+    );
+    onSubmit(form, box, async (data) => {
+      await api("/plan/requests", { method: "POST", body: { plan: p.id, message: data.get("message") } });
+      await showPlans();
+    });
+    return el(
+      "section",
+      { class: `card plan${isCurrent ? " current" : ""}` },
+      el("div", { class: "query-head" }, el("strong", {}, p.name), isCurrent && el("span", { class: "pill open" }, "Your plan")),
+      el("div", { class: "about" }, priceLabel(p)),
+      el("ul", { class: "features" }, planFeatures(p).map((f) => el("li", {}, f))),
+      canAsk &&
+        el(
+          "button",
+          {
+            class: p.id === "FIRM" ? "primary" : "link",
+            onclick: (event) => {
+              event.currentTarget.hidden = true;
+              form.hidden = false;
+            },
+          },
+          `Ask for ${p.name}`,
+        ),
+      form,
+      box,
+    );
+  };
+
+  show(
+    el("button", { class: "link", onclick: () => showProjects().catch(fail) }, "‹ Back to projects"),
+    current,
+    recent && el("p", { class: "notice" }, `You asked for the ${nameOf(recent.plan)} plan on ${shortDate(recent.createdAt)}. We'll email you an invoice within one working day.`),
+    !info.canChange && el("p", { class: "muted" }, `Only ${whose}'s owner and admins can change its plan.`),
+    el("h2", {}, "Plans"),
+    info.plans.map(card),
+    el("p", { class: "muted small" }, "Nothing is charged here. We email you an invoice; your plan changes as soon as it's paid. Prices exclude VAT. Pay a year ahead and get 2 months free."),
+    el(
+      "p",
+      { class: "muted small" },
+      `A site is active if it was created, or had an entry, in the last ${info.activeDays} days. If a paid plan ends, you go back to Free: nothing is deleted, every entry still syncs, and clients still see everything.`,
+    ),
+  );
 }
 
 // ---- start -------------------------------------------------------------------------
@@ -886,8 +1002,11 @@ signOutButton.addEventListener("click", async () => {
   await fetch("/api/auth/web/logout", { method: "POST", credentials: "same-origin" }).catch(() => {});
   accessToken = null;
   currentUser = null;
+  plansButton.hidden = true;
   showLogin();
 });
+
+plansButton.addEventListener("click", () => showPlans().catch(fail));
 
 async function start() {
   const hash = new URLSearchParams(location.hash.slice(1));

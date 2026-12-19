@@ -248,12 +248,15 @@ const org = await prisma.organization.create({
         { userId: supervisor.id, role: "SUPERVISOR", createdAt: at(74, 9) },
       ],
     },
+    // The Firm plan, so the demo shows PDF reports and the Monday email. Deleted with the firm.
+    subscription: { create: { plan: "FIRM", paidUntil: null, note: "Demo firm" } },
   },
 });
 
 const project = await prisma.project.create({
   data: {
     orgId: org.id,
+    createdById: manager.id,
     name: "Palm Grove Terraces, Unit B4",
     address: "Plot 14, Palm Grove Estate, Lekki, Lagos (demo)",
     siteLatitude: SITE.lat,

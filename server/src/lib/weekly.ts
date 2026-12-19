@@ -1,4 +1,5 @@
 import { prisma } from "../db.ts";
+import { projectsWithWeeklyEmail } from "./plans.ts";
 import { env } from "../env.ts";
 import { evidenceWarnings } from "../../public/portal/evidence.js";
 import { currentStage, progressText, stageProgress } from "../../public/portal/stage-progress.js";
@@ -301,8 +302,11 @@ export async function sendWeeklyEmails(now = new Date(), mailer: Mailer | null =
     orderBy: [{ projectId: "asc" }, { createdAt: "asc" }],
   });
   const digests = new Map<string, Digest>();
+  // The Monday email comes with the paid plans.
+  const included = await projectsWithWeeklyEmail([...new Set(members.map((m) => m.projectId))], now);
 
   for (const { projectId, user } of members) {
+    if (!included.has(projectId)) continue;
     const key = {
       projectId_userId_weekStart: { projectId, userId: user.id, weekStart },
     };

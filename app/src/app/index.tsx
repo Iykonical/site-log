@@ -18,6 +18,8 @@ import { requestSync } from "../sync/sync-service";
 import { stagesOf } from "../sync/types";
 import { Thumb } from "../thumb";
 import { Banner, BrandMark, Button, Card, colors, EmptyState, Field, Icon, Pill, ProgressBar, radius, shadow } from "../ui";
+import { isPlanLimit } from "../lib/plan";
+import { SeePlans } from "../see-plans";
 
 export default function ProjectsScreen() {
   const user = useUser();
@@ -261,6 +263,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limited, setLimited] = useState(false);
 
   async function create() {
     if (!name.trim()) return setError("Give the project a name.");
@@ -272,6 +275,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
       onDone();
     } catch (err) {
       setError(isOffline(err) ? "Creating a project needs a connection. Try again when you're online." : errorMessage(err));
+      setLimited(isPlanLimit(err));
     } finally {
       setBusy(false);
     }
@@ -280,6 +284,7 @@ function NewProjectForm({ onDone }: { onDone: () => void }) {
   return (
     <Card style={{ gap: 12, marginBottom: 12 }}>
       {error && <Banner>{error}</Banner>}
+      {limited && <SeePlans />}
       <Field label="Project name" value={name} onChangeText={setName} placeholder="Riverside Apartments" autoFocus />
       <Field label="Site address (optional)" value={address} onChangeText={setAddress} placeholder="KN 5 Rd, Kigali" />
       <View style={styles.row}>

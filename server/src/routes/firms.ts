@@ -6,6 +6,7 @@ import { requireManager } from "../lib/access.ts";
 import { createFirm, hashInviteCode, joinFirm, myFirm, newInviteCode, prettyCode } from "../lib/firm-setup.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
+import { ACTIVE_DAYS, assertCanAddFirmStaff, assertCanAddSite, assertCanHaveAdmins } from "../lib/plans.ts";
 import { parse } from "../lib/validate.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 
@@ -103,6 +104,8 @@ firmsRouter.post("/:firmId/invites", async (req, res) => {
   const myRole = await requireFirmAdmin(firmId, user.id);
   const { role } = parse(roleSchema, req.body);
   if (role === "ADMIN" && myRole !== "OWNER") throw new HttpError(403, "Only the owner can add, change or remove admins");
+  if (role === "ADMIN") await assertCanHaveAdmins(firmId);
+  await assertCanAddFirmStaff(firmId);
   const code = newInviteCode();
   const invite = await prisma.orgInvite.create({
     data: {
@@ -142,8 +145,16 @@ firmsRouter.post("/:firmId/projects/:projectId", async (req, res) => {
   if (!me) throw notFound();
   if (me.role === "SUPERVISOR") throw new HttpError(403, "Only the firm's owner, admins and managers can move projects into it");
   await requireManager(projectId, user.id);
-  // Only a project that's in no firm moves: checked in the update itself.
-  const moved = await prisma.project.updateMany({ where: { id: projectId, orgId: null }, data: { orgId: firmId } });
+  // Only a project that's in no firm moves: checked in the update itself. A site still in
+  // use counts as a new active site for the firm's plan.
+  const since = new Date(Date.now() - ACTIVE_DAYS * 86_400_000);
+  const moved = await prisma.$transaction(async (tx) => {
+    const active = await tx.project.count({
+      where: { id: projectId, OR: [{ createdAt: { gte: since } }, { entries: { some: { createdAt: { gte: since } } } }] },
+    });
+    if (active > 0) await assertCanAddSite({ orgId: firmId }, tx);
+    return tx.project.updateMany({ where: { id: projectId, orgId: null }, data: { orgId: firmId } });
+  });
   if (moved.count === 0) throw new HttpError(409, "This project already belongs to a firm");
   res.json({ project: { id: projectId, firmId } });
 });
@@ -157,6 +168,7 @@ firmsRouter.patch("/:firmId/staff/:userId", async (req, res) => {
   const target = await prisma.orgMember.findUnique({ where: { orgId_userId: { orgId: firmId, userId: targetId } } });
   if (!target) throw new HttpError(404, "Staff member not found");
   checkCanManage(myRole, target.role, role);
+  if (role === "ADMIN" && target.role !== "ADMIN") await assertCanHaveAdmins(firmId);
   await prisma.orgMember.update({ where: { orgId_userId: { orgId: firmId, userId: targetId } }, data: { role } });
   // A new admin signs in again, this time with the emailed code.
   if (role === "ADMIN" && target.role !== "ADMIN") await signOutEverywhere(targetId);

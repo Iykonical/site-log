@@ -7,6 +7,8 @@ import { shareReport } from "../../../lib/report";
 import { useLocalQuery } from "../../../sync/local";
 import { getProject } from "../../../sync/store";
 import { Banner, Button, colors } from "../../../ui";
+import { isPlanLimit } from "../../../lib/plan";
+import { SeePlans } from "../../../see-plans";
 
 const MAX_DAYS = 31;
 
@@ -25,6 +27,7 @@ export default function ReportScreen() {
   const [from, setFrom] = useState(shiftDay(today, -6));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limited, setLimited] = useState(false);
 
   const days = daysBetween(from, to);
 
@@ -36,6 +39,7 @@ export default function ReportScreen() {
       await shareReport(projectId, from, to, `${name}-${from}-to-${to}.pdf`);
     } catch (err) {
       setError(isOffline(err) ? "Creating a report needs a connection. Try again when you're online." : errorMessage(err));
+      setLimited(isPlanLimit(err));
     } finally {
       setBusy(false);
     }
@@ -47,6 +51,7 @@ export default function ReportScreen() {
         A PDF of every entry and photo in the period, grouped by day. Share it by email, WhatsApp, or save it to your files.
       </Text>
       {error && <Banner>{error}</Banner>}
+      {limited && <SeePlans />}
 
       <DayStepper
         label="From"

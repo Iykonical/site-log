@@ -8,6 +8,8 @@ import type { FirmRole } from "../lib/types";
 import { useRemote } from "../lib/use-remote";
 import { requestSync } from "../sync/sync-service";
 import { Banner, Button, Card, colors, confirm, Icon, Pill, SectionTitle } from "../ui";
+import { isPlanLimit } from "../lib/plan";
+import { SeePlans } from "../see-plans";
 
 type StaffMember = {
   id: string;
@@ -76,16 +78,19 @@ function InviteStaff({ firmId, isOwner, onCreated }: { firmId: string; isOwner: 
   const [invite, setInvite] = useState<NewInvite | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limited, setLimited] = useState(false);
 
   async function create() {
     setBusy(true);
     setError(null);
+    setLimited(false);
     try {
       const res = await api<{ invite: NewInvite }>(`/firms/${firmId}/invites`, { method: "POST", body: { role } });
       setInvite(res.invite);
       onCreated();
     } catch (err) {
       setError(errorMessage(err));
+      setLimited(isPlanLimit(err));
     } finally {
       setBusy(false);
     }
@@ -116,6 +121,7 @@ function InviteStaff({ firmId, isOwner, onCreated }: { firmId: string; isOwner: 
       <Text style={styles.cardTitle}>Invite staff</Text>
       <Text style={styles.muted}>They create a Site Log account, then enter the code under Account.</Text>
       {error && <Banner>{error}</Banner>}
+      {limited && <SeePlans />}
       <View style={styles.segment} accessibilityRole="radiogroup">
         {roles.map((r) => (
           <Pressable
@@ -190,7 +196,7 @@ function Member({
       await requestSync();
       onChange();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(isPlanLimit(err) ? `${errorMessage(err)} See Account › Plan.` : errorMessage(err));
     } finally {
       setBusy(null);
     }

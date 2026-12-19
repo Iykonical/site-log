@@ -36,12 +36,13 @@ export async function shareReport(projectId: string, from: string, to: string, f
     if (result.status !== 200) {
       // On failure the file holds the server's JSON error.
       let message = `Couldn't create the report (${result.status})`;
+      let body: Record<string, unknown> = {};
       try {
-        const body = JSON.parse(await FileSystem.readAsStringAsync(result.uri)) as { error?: string };
-        if (body.error) message = body.error;
+        body = JSON.parse(await FileSystem.readAsStringAsync(result.uri)) as Record<string, unknown>;
+        if (typeof body.error === "string") message = body.error;
       } catch {}
       await FileSystem.deleteAsync(result.uri, { idempotent: true });
-      throw new ApiError(result.status, message);
+      throw new ApiError(result.status, message, body);
     }
     if (!(await Sharing.isAvailableAsync())) throw new ApiError(-1, "Sharing isn't available on this device.");
     await Sharing.shareAsync(result.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf", dialogTitle: fileName });

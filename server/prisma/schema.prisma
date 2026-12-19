@@ -35,6 +35,10 @@ model User {
   queriesAsked     ClientQuery[]      @relation("QueryAuthor")
   queriesResolved  ClientQuery[]      @relation("QueryResolvedBy")
   queryReplies     ClientQueryReply[]
+  projectsCreated  Project[]          @relation("ProjectCreatedBy")
+  // An independent's own plan, for projects outside any firm.
+  subscription     Subscription?
+  planRequests     PlanRequest[]
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -57,6 +61,9 @@ model Project {
   orgId         String?         @db.Uuid
   org           Organization?   @relation(fields: [orgId], references: [id], onDelete: Restrict)
   id            String          @id @default(uuid()) @db.Uuid
+  // Who made it. A project outside any firm counts against this person's plan.
+  createdById   String?         @db.Uuid
+  createdBy     User?           @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   name          String
   address       String          @default("")
   // The site's location, set by a manager standing on site. Entries logged farther
@@ -76,6 +83,7 @@ model Project {
   queries       ClientQuery[]
 
   @@index([orgId])
+  @@index([createdById])
 }
 
 enum ProjectRole {
@@ -302,6 +310,8 @@ model Organization {
   members   OrgMember[]
   projects  Project[]
   invites   OrgInvite[]
+  subscription Subscription?
+  planRequests PlanRequest[]
 }
 
 enum OrgRole {
@@ -390,4 +400,46 @@ model ClientQueryReply {
   createdAt DateTime    @default(now())
 
   @@index([queryId])
+}
+
+enum Plan {
+  FREE
+  SOLO
+  FIRM
+  ENTERPRISE
+}
+
+// The plan a firm, or a person working on their own, pays for. Exactly one of orgId and
+// userId is set. No row, or a paidUntil in the past, means the Free plan: nothing is
+// deleted when a plan ends, only new sites, staff, clients and reports are limited.
+// Set by Site Log staff (scripts/set-plan.ts) once an invoice is paid.
+model Subscription {
+  id        String        @id @default(uuid()) @db.Uuid
+  orgId     String?       @unique @db.Uuid
+  org       Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId    String?       @unique @db.Uuid
+  user      User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan      Plan
+  // The end of the paid period; null for no end date.
+  paidUntil DateTime?
+  // An agreed number of active sites, for Enterprise deals. Null: the plan's own limit.
+  siteLimit Int?
+  note      String        @default("")
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+}
+
+// A request to change plan, from the app or the web page. Site Log staff reply by email
+// with an invoice; nothing is charged here.
+model PlanRequest {
+  id          String        @id @default(uuid()) @db.Uuid
+  orgId       String?       @db.Uuid
+  org         Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  requestedBy String        @db.Uuid
+  user        User          @relation(fields: [requestedBy], references: [id], onDelete: Cascade)
+  plan        Plan
+  message     String        @default("")
+  createdAt   DateTime      @default(now())
+
+  @@index([orgId])
 }

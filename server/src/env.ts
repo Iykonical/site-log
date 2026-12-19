@@ -39,6 +39,8 @@ export const envSchema = z
     GMAIL_CLIENT_ID: z.string().min(1).optional(),
     GMAIL_CLIENT_SECRET: z.string().min(1).optional(),
     GMAIL_REFRESH_TOKEN: z.string().min(1).optional(),
+    // Where plan requests from the app go. Unset: the address in EMAIL_FROM.
+    SALES_EMAIL: z.string().trim().pipe(z.email()).optional(),
     // Development: write emails as HTML files here instead of sending them.
     EMAIL_PREVIEW_DIR: z.string().min(1).optional(),
     // Shared with the scheduler (GitHub Actions) that starts the Monday email job.

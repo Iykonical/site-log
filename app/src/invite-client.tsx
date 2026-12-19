@@ -4,6 +4,8 @@ import { api, errorMessage, isOffline } from "./lib/api";
 import { useRemote } from "./lib/use-remote";
 import type { ProjectRow } from "./sync/types";
 import { Banner, Button, Card, colors, confirm, Field, Row, shadow } from "./ui";
+import { isPlanLimit } from "./lib/plan";
+import { SeePlans } from "./see-plans";
 
 type PendingInvite = { id: string; name: string; email: string; expiresAt: string; invitedBy: string };
 
@@ -28,6 +30,7 @@ function AddClient({ projectId, onClose }: { projectId: string; onClose: () => v
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
+  const [limited, setLimited] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
 
@@ -35,6 +38,7 @@ function AddClient({ projectId, onClose }: { projectId: string; onClose: () => v
     if (!name.trim() || !email.trim()) return setError("Enter the client's name and email.");
     setBusy(true);
     setError(null);
+    setLimited(false);
     setSentTo(null);
     try {
       const res = await api<{ invite: PendingInvite; invites: PendingInvite[] }>(`/projects/${projectId}/invites`, {
@@ -47,6 +51,7 @@ function AddClient({ projectId, onClose }: { projectId: string; onClose: () => v
       setEmail("");
     } catch (err) {
       setError(isOffline(err) ? "Adding a client needs a connection." : errorMessage(err));
+      setLimited(isPlanLimit(err));
     } finally {
       setBusy(false);
     }
@@ -69,6 +74,7 @@ function AddClient({ projectId, onClose }: { projectId: string; onClose: () => v
         {"We email them a code that works once, for 7 days, and only for that email. They'll see every entry, photo and stage, can ask you questions and approve stages, but can't change anything."}
       </Text>
       {error && <Banner>{error}</Banner>}
+      {limited && <SeePlans />}
       {sentTo && <Banner kind="success">{`Invite emailed to ${sentTo}.`}</Banner>}
       <Field label="Client's name" value={name} onChangeText={setName} autoComplete="off" placeholder="Chidi Okafor" />
       <Field

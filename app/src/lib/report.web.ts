@@ -13,8 +13,8 @@ export async function shareReport(projectId: string, from: string, to: string, f
     const res = await fetchWithTimeout(reportUrl(projectId, from, to), { headers: { Authorization: `Bearer ${token}` } }, 60_000);
     if (res.status === 401 && !force) continue;
     if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new ApiError(res.status, body.error ?? `Couldn't create the report (${res.status})`);
+      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiError(res.status, typeof body.error === "string" ? body.error : `Couldn't create the report (${res.status})`, body);
     }
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");

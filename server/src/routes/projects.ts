@@ -9,6 +9,7 @@ import { idParam } from "../lib/ids.ts";
 import { defaultStagesData, stagesFor } from "../lib/stages.ts";
 import { storage } from "../lib/storage.ts";
 import { publicUserSelect } from "../lib/users.ts";
+import { assertCanAddClient, assertCanAddProjectStaff, assertCanAddSite } from "../lib/plans.ts";
 import { parse } from "../lib/validate.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 
@@ -100,13 +101,17 @@ projectsRouter.post("/", async (req, res) => {
     where: { userId: user.id, role: { in: ["OWNER", "ADMIN", "MANAGER"] } },
     select: { orgId: true, org: { select: { name: true } } },
   });
-  const project = await prisma.project.create({
-    data: {
-      ...data,
-      orgId: firm?.orgId ?? null,
-      members: { create: { userId: user.id, role: "MANAGER" } },
-      stages: { create: defaultStagesData() },
-    },
+  const project = await prisma.$transaction(async (tx) => {
+    await assertCanAddSite(firm ? { orgId: firm.orgId } : { userId: user.id }, tx);
+    return tx.project.create({
+      data: {
+        ...data,
+        orgId: firm?.orgId ?? null,
+        createdById: user.id,
+        members: { create: { userId: user.id, role: "MANAGER" } },
+        stages: { create: defaultStagesData() },
+      },
+    });
   });
   const stages = (await stagesFor([project.id])).get(project.id)!;
   res.status(201).json({
@@ -199,6 +204,7 @@ projectsRouter.post("/:projectId/members", async (req, res) => {
     where: { projectId_userId: { projectId, userId: invitee.id } },
   });
   if (existing) throw new HttpError(409, "Already a member of this project");
+  await assertCanAddProjectStaff(projectId);
 
   await prisma.projectMember.create({ data: { projectId, userId: invitee.id, role } });
   res.status(201).json({ member: { ...invitee, role } });
@@ -276,7 +282,9 @@ projectsRouter.post("/:projectId/invites", async (req, res) => {
   const user = currentUser(req);
   const projectId = idParam(req.params.projectId, "Project");
   await requireManager(projectId, user.id);
-  const invite = await createClientInvite(user, projectId, parse(inviteSchema, req.body));
+  const client = parse(inviteSchema, req.body);
+  await assertCanAddClient(projectId, client.email);
+  const invite = await createClientInvite(user, projectId, client);
   res.status(201).json({ invite, invites: await pendingInvites(projectId) });
 });
 

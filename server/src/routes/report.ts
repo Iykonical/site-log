@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db.ts";
 import { requireMember } from "../lib/access.ts";
 import { HttpError } from "../lib/http-error.ts";
+import { assertCanMakeReports } from "../lib/plans.ts";
 import { idParam } from "../lib/ids.ts";
 import { evidenceWarnings } from "../../public/portal/evidence.js";
 import { progressText, stageProgress } from "../../public/portal/stage-progress.js";
@@ -48,6 +49,7 @@ reportRouter.get("/report", async (req, res) => {
   const projectId = projectIdOf(req.params);
   const { from, to, tz } = parse(reportQuery, req.query);
   await requireMember(projectId, currentUser(req).id);
+  await assertCanMakeReports(projectId);
 
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new HttpError(404, "Project not found");

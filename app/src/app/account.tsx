@@ -4,6 +4,7 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-nat
 import { useAuth, useUser } from "../auth";
 import { api, errorMessage } from "../lib/api";
 import { FIRM_ROLES } from "../lib/firm";
+import type { PlanInfo } from "../lib/plan";
 import type { Firm, Security } from "../lib/types";
 import { useRemote } from "../lib/use-remote";
 import { useDb, useLocalQuery } from "../sync/local";
@@ -12,16 +13,23 @@ import { listProjects, pendingChangeCount, wipeLocalData } from "../sync/store";
 import { requestSync, stopSync } from "../sync/sync-service";
 import { Banner, Button, Card, colors, confirm, Field, Pill, Row, SectionTitle } from "../ui";
 
-type Loaded = { firm: Firm | null; security: Security };
+type Loaded = { firm: Firm | null; security: Security; plan: PlanInfo | null };
+
+const planSummary = (p: PlanInfo) =>
+  p.limits.sites === null
+    ? `${p.usage.activeSites} active sites · see plans`
+    : `${p.usage.activeSites} of ${p.limits.sites} active ${p.limits.sites === 1 ? "site" : "sites"} · see plans`;
 
 export default function AccountScreen() {
   const user = useUser();
   const fetcher = useCallback(async (): Promise<Loaded> => {
-    const [mine, me] = await Promise.all([
+    const [mine, me, plan] = await Promise.all([
       api<{ firm: Firm | null }>("/firms/mine"),
       api<{ security: Security }>("/auth/me"),
+      // A server from before plans has no /plan: the row still opens the screen.
+      api<PlanInfo>("/plan").catch(() => null),
     ]);
-    return { firm: mine.firm, security: me.security };
+    return { firm: mine.firm, security: me.security, plan };
   }, []);
   const { data, error, reload: load, setData } = useRemote(fetcher, "You're offline. Firm and security settings need a connection.");
   // Someone who only follows projects as a client has no use for firm setup.
@@ -47,6 +55,23 @@ export default function AccountScreen() {
           {(data.firm || !onlyClient) && <SectionTitle>Firm</SectionTitle>}
           {data.firm ? <FirmCard firm={data.firm} onChange={load} /> : !onlyClient && <NoFirm onChange={load} />}
           {data.firm && data.firm.role !== "SUPERVISOR" && <OutsideProjects firm={data.firm} />}
+          {(data.firm || !onlyClient) && (
+            <>
+              <SectionTitle>Plan</SectionTitle>
+              <Card style={{ padding: 0, overflow: "hidden" }}>
+                <Row
+                  icon="star"
+                  title={data.plan ? `${data.plan.limits.name} plan` : "Plans"}
+                  detail={
+                    data.plan
+                      ? planSummary(data.plan)
+                      : "See what each plan includes"
+                  }
+                  onPress={() => router.push("/plan")}
+                />
+              </Card>
+            </>
+          )}
           <SectionTitle>Security</SectionTitle>
           <TwoFactor security={data.security} onChange={(security) => setData({ ...data, security })} />
         </>

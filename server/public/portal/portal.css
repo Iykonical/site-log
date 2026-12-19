@@ -4,7 +4,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.bar { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border); }
+header.bar { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border); }
 .brand { font-weight: 700; color: var(--accent); }
 main { max-width: 720px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 22px; margin: 4px 0; }
@@ -73,3 +73,9 @@ textarea { font: inherit; padding: 10px; border: 1px solid var(--border); border
 .from-builder { background: #FFF4E5; }
 .thread { display: grid; gap: 8px; }
 .about { font-size: 13px; font-weight: 600; color: #A94C00; }
+
+/* Plans */
+.plan { display: grid; gap: 6px; }
+.plan.current { border: 2px solid var(--accent); }
+.features { margin: 4px 0; padding-left: 20px; display: grid; gap: 2px; }
+#plans { margin-right: 16px; }

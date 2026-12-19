@@ -1,7 +1,7 @@
 import request from "supertest";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/db.ts";
-import { addMember, app, createProject, lastCode, resetDb, signUp, testMailer, type TestUser } from "./helpers.ts";
+import { addMember, app, createProject, lastCode, resetDb, signUp, testMailer, type TestUser, givePlan } from "./helpers.ts";
 
 // Firms: an owner, staff invited by code, firm-wide access for owners and admins,
 // and sign-in codes required for them.
@@ -12,6 +12,8 @@ afterAll(() => prisma.$disconnect());
 async function createFirm(owner: TestUser, name = "Giant Designs") {
   const res = await owner.post("/api/firms").send({ name });
   expect(res.status).toBe(201);
+  // These tests are about firms, not plans: give the firm an unlimited one.
+  await givePlan({ orgId: res.body.firm.id }, "ENTERPRISE");
   return res.body.firm.id as string;
 }
 
