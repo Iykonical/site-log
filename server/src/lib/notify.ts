@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.ts";
 import { env } from "../env.ts";
 import { getMailer } from "./mailer.ts";
+import { pushTo, type PushMessage } from "./push.ts";
 
 // Short emails about activity on a project: a client's query or approval, the builder's
 // answer, a stage ready for review. Email is the channel on purpose: everything about a
@@ -15,7 +16,8 @@ export const esc = (s: string) =>
 
 export const portalUrl = () => `${env.PUBLIC_URL}/portal/`;
 
-type Recipient = { email: string; name: string };
+// The id, when there is one, also sends the notice to their phones as a push.
+type Recipient = { id?: string; email: string; name: string };
 type Notice = {
   subject: string;
   // Plain paragraphs; each is escaped for the HTML version.
@@ -23,6 +25,8 @@ type Notice = {
   // A quoted message (a query or reply), shown set apart.
   quote?: { who: string; text: string };
   action: string; // what to do next, e.g. "Open the project in the Site Log app to reply."
+  // The same notice as a push: short, and where a tap opens the app.
+  push?: PushMessage;
 };
 
 function render(to: Recipient, n: Notice) {
@@ -53,6 +57,7 @@ ${
 export async function notify(recipients: Recipient[], n: Notice): Promise<void> {
   const unique = [...new Map(recipients.map((r) => [r.email, r])).values()];
   if (unique.length === 0) return;
+  if (n.push) await pushTo(unique.flatMap((r) => (r.id ? [r.id] : [])), n.push);
   const mailer = getMailer();
   if (!mailer) {
     if (env.NODE_ENV !== "production") console.info(`[dev] email "${n.subject}" to ${unique.map((r) => r.email).join(", ")}`);
@@ -87,7 +92,7 @@ export async function projectManagers(projectId: string, exceptUserId?: string):
 export async function projectClients(projectId: string): Promise<Recipient[]> {
   const members = await prisma.projectMember.findMany({
     where: { projectId, role: "CLIENT" },
-    select: { user: { select: { email: true, name: true } } },
+    select: { user: { select: { id: true, email: true, name: true } } },
   });
   return members.map((m) => m.user);
 }

@@ -125,6 +125,7 @@ feedbackRouter.post("/queries", async (req, res) => {
     lines: [`${user.name}, a client on ${project.name}, asked a question${about(q)}.`],
     quote: { who: user.name, text: q.body },
     action: "Open the project in the Site Log app to reply.",
+    push: { title: `${user.name} asked a question`, body: `${project.name}: ${q.body.slice(0, 120)}`, data: { projectId, screen: "queries" } },
   });
   res.status(201).json({ query: queryJson(q, await rolesOf(projectId)) });
 });
@@ -150,14 +151,16 @@ feedbackRouter.post("/queries/:queryId/replies", async (req, res) => {
       lines: [`${user.name} replied to a query on ${project.name}${about(q)}.`],
       quote: { who: user.name, text },
       action: "Open the project in the Site Log app to answer.",
+      push: { title: `${user.name} replied`, body: `${project.name}: ${text.slice(0, 120)}`, data: { projectId, screen: "queries" } },
     });
   } else if (q.author.id !== user.id) {
-    const asker = await prisma.user.findUniqueOrThrow({ where: { id: q.author.id }, select: { email: true, name: true } });
+    const asker = await prisma.user.findUniqueOrThrow({ where: { id: q.author.id }, select: { id: true, email: true, name: true } });
     await notify([asker], {
       subject: `${user.name} answered your question${about(q)} (${project.name})`,
       lines: [`${user.name} answered your question on ${project.name}${about(q)}.`],
       quote: { who: user.name, text },
       action: "Open the project in the Site Log app to see the conversation or reply.",
+      push: { title: `${user.name} answered your question`, body: `${project.name}: ${text.slice(0, 120)}`, data: { projectId, screen: "queries" } },
     });
   }
   res.status(201).json({ query: queryJson((await loadQuery(projectId, q.id))!, await rolesOf(projectId)) });
@@ -200,6 +203,7 @@ feedbackRouter.post("/stages/:stageId/approve", async (req, res) => {
       subject: `${user.name} approved ${stage.name} (${stage.project.name})`,
       lines: [`${user.name}, a client on ${stage.project.name}, approved the sign-off of ${stage.name}.`],
       action: "The approval is on the stage in the Site Log app.",
+      push: { title: `${user.name} approved ${stage.name}`, body: stage.project.name, data: { projectId, screen: "stages" } },
     });
   }
   res.json({ stages: (await stagesFor([projectId])).get(projectId)! });

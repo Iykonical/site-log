@@ -31,6 +31,13 @@ const entrySchema = z
     recordedAt: z.iso.datetime({ offset: true }),
     // The version the phone last saw. Absent when the phone is creating the entry.
     baseVersion: z.number().int().min(1).optional(),
+    // Materials delivered, one line per material. Older app versions don't send it; on
+    // an edit, absent means "keep the current lines".
+    materials: z
+      .array(z.object({ materialId: z.uuid(), quantity: z.number().positive().max(1_000_000) }))
+      .max(30)
+      .refine((lines) => new Set(lines.map((l) => l.materialId)).size === lines.length, "each material once per entry")
+      .optional(),
   })
   .refine((e) => (e.latitude === null) === (e.longitude === null), {
     message: "latitude and longitude must be sent together",
@@ -55,12 +62,17 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
   const entryId = idParam(req.params.entryId, "Entry");
   const role = await requireMember(projectId, user.id);
   requireCanLog(role);
-  const { baseVersion, ...fields } = parse(entrySchema, req.body);
+  const { baseVersion, materials, ...fields } = parse(entrySchema, req.body);
   const data = { ...fields, date: new Date(fields.date), recordedAt: new Date(fields.recordedAt) };
   if (data.stageId) {
     const stage = await prisma.stage.findUnique({ where: { id: data.stageId }, select: { projectId: true } });
     if (stage?.projectId !== projectId) throw new HttpError(422, "That stage isn't part of this project");
   }
+  if (materials?.length) {
+    const known = await prisma.projectMaterial.count({ where: { projectId, id: { in: materials.map((m) => m.materialId) } } });
+    if (known !== materials.length) throw new HttpError(422, "That material isn't on this project's list");
+  }
+  const lines = materials?.map((m) => ({ materialId: m.materialId, quantity: m.quantity }));
 
   const result = await prisma.$transaction(async (tx) => {
     const seq = await nextChangeSeq(tx, projectId);
@@ -70,7 +82,7 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
       // The phone believes the server has this entry, but it doesn't.
       if (baseVersion !== undefined) throw new HttpError(404, "Entry not found");
       const entry = await tx.entry.create({
-        data: { ...data, id: entryId, projectId, authorId: user.id, seq },
+        data: { ...data, id: entryId, projectId, authorId: user.id, seq, ...(lines?.length && { materials: { create: lines } }) },
         select: entrySelect,
       });
       return { status: 201, entry };
@@ -89,8 +101,20 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
     // An edit changes only the site day and the note. Where and when the entry was
     // logged, and whether the GPS was simulated, are evidence: they stay as first sent.
     const stageId = data.stageId === undefined ? existing.stageId : data.stageId;
+    // Quantities delivered are part of what the entry says, so they change like the note:
+    // with the earlier lines kept in the history.
+    const sameLines = (a: { materialId: string; quantity: number }[], b: { materialId: string; quantity: number }[]) =>
+      a.length === b.length &&
+      [...a].sort((x, y) => x.materialId.localeCompare(y.materialId)).every((l, i) => {
+        const o = [...b].sort((x, y) => x.materialId.localeCompare(y.materialId))[i]!;
+        return l.materialId === o.materialId && l.quantity === o.quantity;
+      });
+    const linesChanged = lines !== undefined && !sameLines(lines, existing.materials);
     const changed =
-      existing.note !== data.note || existing.date.getTime() !== data.date.getTime() || existing.stageId !== stageId;
+      existing.note !== data.note ||
+      existing.date.getTime() !== data.date.getTime() ||
+      existing.stageId !== stageId ||
+      linesChanged;
     if (changed) {
       // Keep what it said before, so readers can see every version.
       await tx.entryVersion.create({
@@ -100,9 +124,14 @@ entriesRouter.put("/entries/:entryId", async (req, res) => {
           date: existing.date,
           note: existing.note,
           stageId: existing.stageId,
+          materials: existing.materials,
           replacedById: user.id,
         },
       });
+    }
+    if (linesChanged) {
+      await tx.entryMaterial.deleteMany({ where: { entryId } });
+      if (lines.length) await tx.entryMaterial.createMany({ data: lines.map((l) => ({ ...l, entryId })) });
     }
     const entry = await tx.entry.update({
       where: { id: entryId },
@@ -192,7 +221,15 @@ entriesRouter.get("/entries/:entryId/history", async (req, res) => {
   const versions = await prisma.entryVersion.findMany({
     where: { entryId },
     orderBy: { version: "asc" },
-    select: { version: true, date: true, note: true, stageId: true, replacedAt: true, replacedBy: { select: { id: true, name: true } } },
+    select: {
+      version: true,
+      date: true,
+      note: true,
+      stageId: true,
+      materials: true,
+      replacedAt: true,
+      replacedBy: { select: { id: true, name: true } },
+    },
   });
   res.json({ versions: versions.map((v) => ({ ...v, date: v.date.toISOString().slice(0, 10) })) });
 });

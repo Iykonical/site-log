@@ -91,6 +91,11 @@ const MIGRATIONS: string[] = [
   // 4: the firm a project belongs to (its name), shown on the projects screen.
   `
     ALTER TABLE projects ADD COLUMN firm TEXT;`,
+  // 5: materials. The project's list comes from the server like its stages; an entry's
+  // deliveries are [{ materialId, quantity }] (NULL: from before materials existed).
+  `
+    ALTER TABLE projects ADD COLUMN materialsJson TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE entries ADD COLUMN materialsJson TEXT;`,
 ];
 
 // `target` is for tests that need a phone stuck on an older version.

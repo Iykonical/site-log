@@ -8,31 +8,31 @@ datasource db {
 }
 
 model User {
-  id               String          @id @default(uuid()) @db.Uuid
-  email            String          @unique
+  id               String             @id @default(uuid()) @db.Uuid
+  email            String             @unique
   name             String
   passwordHash     String
   // Set once the owner proves the address with an emailed code (existing users: at migration).
   emailVerifiedAt  DateTime?
   // A code by email at each sign-in. Firm owners and admins need it whatever this says.
-  twoFactorEnabled Boolean         @default(false)
+  twoFactorEnabled Boolean            @default(false)
   // Set when the person deleted their account. The row stays only so past entries,
   // sign-offs and queries keep pointing at someone: its email, name and password are
   // replaced at that moment (see lib/account-deletion.ts).
   deletedAt        DateTime?
   challenges       AuthChallenge[]
   orgMemberships   OrgMember[]
-  orgInvitesSent   OrgInvite[]     @relation("OrgInviteCreatedBy")
-  orgInvitesUsed   OrgInvite[]     @relation("OrgInviteUsedBy")
-  createdAt        DateTime        @default(now())
+  orgInvitesSent   OrgInvite[]        @relation("OrgInviteCreatedBy")
+  orgInvitesUsed   OrgInvite[]        @relation("OrgInviteUsedBy")
+  createdAt        DateTime           @default(now())
   memberships      ProjectMember[]
   sessions         Session[]
-  entries          Entry[]         @relation("EntryAuthor")
-  deletedEntries   Entry[]         @relation("EntryDeletedBy")
+  entries          Entry[]            @relation("EntryAuthor")
+  deletedEntries   Entry[]            @relation("EntryDeletedBy")
   entryEdits       EntryVersion[]
-  invitesSent      Invite[]        @relation("InviteCreatedBy")
-  invitesUsed      Invite[]        @relation("InviteUsedBy")
-  stagesSignedOff  Stage[]         @relation("StageCompletedBy")
+  invitesSent      Invite[]           @relation("InviteCreatedBy")
+  invitesUsed      Invite[]           @relation("InviteUsedBy")
+  stagesSignedOff  Stage[]            @relation("StageCompletedBy")
   stageEvents      StageEvent[]
   weeklyEmails     WeeklyEmail[]
   stageApprovals   StageApproval[]
@@ -43,6 +43,9 @@ model User {
   // An independent's own plan, for projects outside any firm.
   subscription     Subscription?
   planRequests     PlanRequest[]
+  pushTokens       PushToken[]
+  snagsRaised      Snag[]             @relation("SnagRaisedBy")
+  snagEvents       SnagEvent[]
 }
 
 // One signed-in device. The refresh token itself is never stored, only its SHA-256 hash.
@@ -62,29 +65,32 @@ model Session {
 
 model Project {
   // The firm the project belongs to. Projects made before firms existed have none.
-  orgId         String?         @db.Uuid
-  org           Organization?   @relation(fields: [orgId], references: [id], onDelete: Restrict)
-  id            String          @id @default(uuid()) @db.Uuid
+  orgId         String?           @db.Uuid
+  org           Organization?     @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  id            String            @id @default(uuid()) @db.Uuid
   // Who made it. A project outside any firm counts against this person's plan.
-  createdById   String?         @db.Uuid
-  createdBy     User?           @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdById   String?           @db.Uuid
+  createdBy     User?             @relation("ProjectCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   name          String
-  address       String          @default("")
+  address       String            @default("")
   // The site's location, set by a manager standing on site. Entries logged farther
   // away than siteRadiusM (allowing for GPS accuracy) are flagged to readers.
   siteLatitude  Float?
   siteLongitude Float?
   siteRadiusM   Int?
-  createdAt     DateTime        @default(now())
+  createdAt     DateTime          @default(now())
   // Counter for the change feed. Every entry change locks this row and takes the next
   // number, so within a project, changes are numbered in the order they commit.
-  changeSeq     Int             @default(0)
+  changeSeq     Int               @default(0)
   members       ProjectMember[]
   invites       Invite[]
   stages        Stage[]
   weeklyEmails  WeeklyEmail[]
   entries       Entry[]
   queries       ClientQuery[]
+  snags         Snag[]
+  materials     ProjectMaterial[]
+  reminders     DailyReminder[]
 
   @@index([orgId])
   @@index([createdById])
@@ -113,41 +119,45 @@ model ProjectMember {
 // A daily log entry. The id is generated on the phone, so an entry made offline
 // keeps the same id when it syncs, and a retried upload can't create a duplicate.
 model Entry {
-  id             String         @id @db.Uuid
-  projectId      String         @db.Uuid
-  authorId       String         @db.Uuid
-  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  author         User           @relation("EntryAuthor", fields: [authorId], references: [id])
+  id             String          @id @db.Uuid
+  projectId      String          @db.Uuid
+  authorId       String          @db.Uuid
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author         User            @relation("EntryAuthor", fields: [authorId], references: [id])
   // The site day this entry is about (no time zone ambiguity).
-  date           DateTime       @db.Date
+  date           DateTime        @db.Date
   note           String
   // Where the entry was made, if the phone could get a fix.
   latitude       Float?
   longitude      Float?
   accuracyM      Float?
   // The phone reported the location as coming from a fake-GPS app or simulator.
-  mockedLocation Boolean        @default(false)
+  mockedLocation Boolean         @default(false)
   // When it was written on the phone, which can be long before it reaches the server.
   recordedAt     DateTime
   // The building stage this entry is about (foundation, roofing…). Null for entries
   // made before stages existed.
-  stageId        String?        @db.Uuid
-  stage          Stage?         @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  stageId        String?         @db.Uuid
+  stage          Stage?          @relation(fields: [stageId], references: [id], onDelete: SetNull)
   // Bumped on every change; a save based on an older version is a conflict.
-  version        Int            @default(1)
+  version        Int             @default(1)
   // Soft delete, so other phones learn about deletions through the change feed.
   deletedAt      DateTime?
   // Who deleted it. Deleted entries stay readable to everyone on the project.
-  deletedById    String?        @db.Uuid
-  deletedBy      User?          @relation("EntryDeletedBy", fields: [deletedById], references: [id])
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  deletedById    String?         @db.Uuid
+  deletedBy      User?           @relation("EntryDeletedBy", fields: [deletedById], references: [id])
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
   // The project's changeSeq at this entry's last change (including photo uploads).
   // Phones sync with "give me everything after seq N".
   seq            Int
   photos         Photo[]
   versions       EntryVersion[]
   queries        ClientQuery[]
+  // Materials delivered to site, recorded with this entry (its photos are the proof).
+  materials      EntryMaterial[]
+  snagsShown     Snag[]          @relation("SnagEntry")
+  snagFixes      SnagEvent[]
 
   @@unique([projectId, seq])
   @@index([stageId])
@@ -179,6 +189,9 @@ model EntryVersion {
   date         DateTime @db.Date
   note         String
   stageId      String?  @db.Uuid
+  // The materials lines as they were: [{ materialId, quantity }]. Null for versions
+  // from before materials were recorded.
+  materials    Json?
   // Who replaced this content with the next version, and when.
   replacedById String   @db.Uuid
   replacedBy   User     @relation(fields: [replacedById], references: [id])
@@ -229,6 +242,7 @@ model Stage {
   events         StageEvent[]
   approvals      StageApproval[]
   queries        ClientQuery[]
+  snags          Snag[]
 
   @@index([projectId])
 }
@@ -309,12 +323,12 @@ model AuthChallenge {
 
 // A building firm. Its owner and admins manage every project in it and its staff.
 model Organization {
-  id        String      @id @default(uuid()) @db.Uuid
-  name      String
-  createdAt DateTime    @default(now())
-  members   OrgMember[]
-  projects  Project[]
-  invites   OrgInvite[]
+  id           String        @id @default(uuid()) @db.Uuid
+  name         String
+  createdAt    DateTime      @default(now())
+  members      OrgMember[]
+  projects     Project[]
+  invites      OrgInvite[]
   subscription Subscription?
   planRequests PlanRequest[]
 }
@@ -447,4 +461,121 @@ model PlanRequest {
   createdAt   DateTime      @default(now())
 
   @@index([orgId])
+}
+
+// ---- Push notifications ---------------------------------------------------------------
+
+// A phone that can receive push notifications: the token Expo's push service gave the
+// app. One person can have several phones; a token moves to whoever signs in on it.
+model PushToken {
+  token     String   @id
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform  String // ios | android
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// The "nothing logged today" reminder, once per project per site day, so running the
+// job twice never sends it twice.
+model DailyReminder {
+  projectId String   @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  sentAt    DateTime @default(now())
+
+  @@id([projectId, date])
+}
+
+// ---- Snag list ---------------------------------------------------------------------------
+
+enum SnagStatus {
+  OPEN // raised, waiting for the builder
+  FIXED // the builder says it's fixed, with an entry whose photos show it
+  CLOSED // the person who raised it (or a manager, for the team's own) accepted the fix
+}
+
+enum SnagEventKind {
+  RAISED
+  FIXED
+  REOPENED
+  CLOSED
+}
+
+// A defect to put right: a crack, a door that sticks, a missing socket. Anyone on the
+// project raises one; the building team marks it fixed with photo proof; whoever
+// raised it accepts the fix or reopens it. Never deleted: the list is part of the record.
+model Snag {
+  id         String      @id @default(uuid()) @db.Uuid
+  projectId  String      @db.Uuid
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title      String
+  note       String      @default("")
+  // Where it is: the building stage it belongs to, and an entry whose photos show it.
+  stageId    String?     @db.Uuid
+  stage      Stage?      @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  entryId    String?     @db.Uuid
+  entry      Entry?      @relation("SnagEntry", fields: [entryId], references: [id], onDelete: SetNull)
+  status     SnagStatus  @default(OPEN)
+  raisedById String      @db.Uuid
+  raisedBy   User        @relation("SnagRaisedBy", fields: [raisedById], references: [id])
+  // Raised by a client of the project: only they accept the fix, and the team can't
+  // close it on their behalf. Kept as it was when raised.
+  byClient   Boolean     @default(false)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  events     SnagEvent[]
+
+  @@index([projectId, status])
+}
+
+// Everything that happened to a snag, in order. Fixes name the entry that proves them.
+model SnagEvent {
+  id      String        @id @default(uuid()) @db.Uuid
+  snagId  String        @db.Uuid
+  snag    Snag          @relation(fields: [snagId], references: [id], onDelete: Cascade)
+  kind    SnagEventKind
+  byId    String        @db.Uuid
+  by      User          @relation(fields: [byId], references: [id])
+  note    String        @default("")
+  entryId String?       @db.Uuid
+  entry   Entry?        @relation(fields: [entryId], references: [id], onDelete: SetNull)
+  at      DateTime      @default(now())
+
+  @@index([snagId])
+}
+
+// ---- Materials -----------------------------------------------------------------------
+
+// A material the project uses, with how much the builder plans to bring to site. The
+// list goes to phones with the project (like stages), so deliveries can be logged
+// offline. Quantities only, never prices: what was promised against what arrived.
+model ProjectMaterial {
+  id         String          @id @default(uuid()) @db.Uuid
+  projectId  String          @db.Uuid
+  project    Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name       String
+  unit       String
+  // The planned total, from the builder's bill of quantities. Null: not planned yet.
+  planned    Float?
+  position   Int
+  createdAt  DateTime        @default(now())
+  deliveries EntryMaterial[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+// One material delivered, recorded on an entry. One line per material per entry.
+model EntryMaterial {
+  entryId    String          @db.Uuid
+  entry      Entry           @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  materialId String          @db.Uuid
+  material   ProjectMaterial @relation(fields: [materialId], references: [id], onDelete: NoAction)
+  quantity   Float
+
+  @@id([entryId, materialId])
+  @@index([materialId])
 }

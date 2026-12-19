@@ -10,7 +10,8 @@ import { storage } from "./storage.ts";
 // because nobody can quietly change it, and other people rely on it: the entries someone
 // logged, the stages they signed off, a client's approvals and questions. So:
 //
-// - Erased: their email, name and password, every sign-in and code, their plan and plan
+// - Erased: their email, name and password, every sign-in, code and phone registered for
+//   notifications, their plan and plan
 //   requests, the record of weekly emails sent to them, their place on every project
 //   and firm, and the projects (with photos) and firm that only they were on.
 // - Kept: what they did on projects that carry on. Their row stays with its details
@@ -144,6 +145,7 @@ export async function deleteAccount(userId: string): Promise<void> {
     await tx.projectMember.deleteMany({ where: { userId } });
     await tx.orgMember.deleteMany({ where: { userId } });
     await tx.session.deleteMany({ where: { userId } });
+    await tx.pushToken.deleteMany({ where: { userId } });
     await tx.authChallenge.deleteMany({ where: { userId } });
     await tx.weeklyEmail.deleteMany({ where: { userId } });
     await tx.subscription.deleteMany({ where: { userId } });

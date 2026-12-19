@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from "../auth";
 import { Intro } from "../intro";
 import { OnboardingProvider, useOnboarding } from "../lib/onboarding";
 import { LocalDataProvider } from "../sync/local";
+import { registerForPush, usePushNavigation } from "../push";
 import { colors } from "../ui";
 
 // The logo screen stays at least this long, so it reads as an opening, not a flicker.
@@ -31,6 +32,12 @@ function RootStack() {
     return () => clearTimeout(t);
   }, []);
   const opening = auth.status === "loading" || onboarded === null || !introShown;
+  const userId = auth.status === "signedIn" ? auth.user.id : null;
+  // Once signed in (each launch too): tell the server where to send notifications.
+  useEffect(() => {
+    if (userId) void registerForPush();
+  }, [userId]);
+  usePushNavigation(userId !== null && !opening);
   // Dark clock and battery on the light screens once the logo screen is gone. The app has no
   // dark design, so app.json pins it to light mode; the home screen's dark header sets its own.
   useEffect(() => {
@@ -66,6 +73,8 @@ function RootStack() {
         <Stack.Screen name="project/[id]/stage" options={{ title: "" }} />
         <Stack.Screen name="project/[id]/queries" options={{ title: "Queries" }} />
         <Stack.Screen name="project/[id]/query" options={{ title: "Query" }} />
+        <Stack.Screen name="project/[id]/snags" options={{ title: "Snags" }} />
+        <Stack.Screen name="project/[id]/materials" options={{ title: "Materials" }} />
         <Stack.Screen name="add-code" options={{ title: "Add a project" }} />
       </Stack.Protected>
       <Stack.Protected guard={!signedIn}>

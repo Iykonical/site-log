@@ -3,7 +3,7 @@ import { migrate } from "../../../app/src/sync/db.ts";
 import { currentStage, progressText, stageProgress } from "../../../app/src/sync/stage-progress.ts";
 import { getProject, listEntries, listEntryDays, listProjects } from "../../../app/src/sync/store.ts";
 import { prisma } from "../../src/db.ts";
-import { stagesOf, type Stage } from "../../../app/src/sync/types.ts";
+import { materialsOf, stagesOf, type Stage } from "../../../app/src/sync/types.ts";
 import { addMember, createProject, resetDb, signUp, type TestUser } from "../helpers.ts";
 import { openNodeDb } from "./node-db.ts";
 import { phone } from "./phone.ts";
@@ -109,8 +109,9 @@ describe("stages on the phone", () => {
     await db.run("INSERT INTO outbox (kind, entryId, projectId) VALUES ('saveEntry', 'e1', 'p1')");
 
     await migrate(db);
-    expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(4);
-    expect(await db.first("SELECT stageId FROM entries WHERE id = 'e1'")).toEqual({ stageId: null });
+    expect((await db.first<{ user_version: number }>("PRAGMA user_version"))!.user_version).toBe(5);
+    expect(await db.first("SELECT stageId, materialsJson FROM entries WHERE id = 'e1'")).toEqual({ stageId: null, materialsJson: null });
+    expect(materialsOf((await getProject(db, "p1"))!)).toEqual([]);
     expect(await db.first("SELECT firm FROM projects WHERE id = 'p1'")).toEqual({ firm: null });
     expect(stagesOf((await getProject(db, "p1"))!)).toEqual([]);
     expect((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM outbox"))!.n).toBe(1);

@@ -10,6 +10,7 @@ import { getMailer } from "../lib/mailer.ts";
 import { checkPhotoLink, checkUnsubscribe, unsubscribeLink } from "../lib/signed-links.ts";
 import { storage } from "../lib/storage.ts";
 import { parse } from "../lib/validate.ts";
+import { sendDailyReminders } from "../lib/reminders.ts";
 import { gatherDigest, localToday, portalUrl, renderDigest, sendWeeklyEmails, weekOf } from "../lib/weekly.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 
@@ -29,6 +30,12 @@ jobsRouter.post("/weekly-email", async (req, res) => {
   const mailer = getMailer();
   if (!mailer) throw new HttpError(503, "Email sending is not configured (Resend or Gmail settings, and EMAIL_FROM)");
   res.json(await sendWeeklyEmails(new Date(), mailer));
+});
+
+// The "nothing logged today" push, started by the scheduler late each afternoon.
+jobsRouter.post("/daily-reminder", async (req, res) => {
+  requireJobSecret(req);
+  res.json(await sendDailyReminders(new Date()));
 });
 
 // ---- Links inside emails (no login; signed instead) ------------------------------

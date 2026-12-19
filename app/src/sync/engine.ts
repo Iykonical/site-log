@@ -1,6 +1,6 @@
 import type { Db } from "./db.ts";
 import { notifyLocalChange, refreshStatus, removeEntry, replaceProjects, writeServerFields } from "./store.ts";
-import type { EntryRow, OutboxItem, PhotoRow, ServerEntry, ServerProject } from "./types.ts";
+import type { EntryRow, MaterialLine, OutboxItem, PhotoRow, ServerEntry, ServerProject } from "./types.ts";
 
 // How the engine talks to the server. The app passes its real API client; tests pass
 // one that calls a real test server.
@@ -140,6 +140,8 @@ async function pushEntry(db: Db, transport: Transport, item: OutboxItem, entry: 
         mockedLocation: entry.mockedLocation === 1,
         stageId: entry.stageId,
         recordedAt: entry.recordedAt,
+        // Only when this phone knows the lines: an entry from before materials keeps the server's.
+        ...(entry.materialsJson !== null && { materials: JSON.parse(entry.materialsJson) as MaterialLine[] }),
         ...(entry.serverVersion !== null && { baseVersion: entry.serverVersion }),
       },
     });

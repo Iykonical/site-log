@@ -7,6 +7,7 @@ import { createClientInvite, pendingInvites } from "../lib/client-invites.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
 import { defaultStagesData, stagesFor } from "../lib/stages.ts";
+import { defaultMaterialsData, materialsFor } from "../lib/materials.ts";
 import { storage } from "../lib/storage.ts";
 import { publicUserSelect } from "../lib/users.ts";
 import { assertCanAddClient, assertCanAddProjectStaff, assertCanAddSite } from "../lib/plans.ts";
@@ -63,7 +64,7 @@ projectsRouter.get("/", async (req, res) => {
     orderBy: { createdAt: "desc" },
   });
   const ids = projects.map((p) => p.id);
-  const stages = await stagesFor(ids);
+  const [stages, materials] = await Promise.all([stagesFor(ids), materialsFor(ids)]);
   // The newest photo of each project, for its card.
   const covers = ids.length
     ? await prisma.$queryRaw<{ projectId: string; photoId: string }[]>`
@@ -87,6 +88,7 @@ projectsRouter.get("/", async (req, res) => {
         lastEntryAt: project.entries[0]?.recordedAt ?? null,
         coverPhotoId: coverOf.get(project.id) ?? null,
         stages: stages.get(project.id)!,
+        materials: materials.get(project.id)!,
       };
     }),
   });
@@ -110,6 +112,7 @@ projectsRouter.post("/", async (req, res) => {
         createdById: user.id,
         members: { create: { userId: user.id, role: "MANAGER" } },
         stages: { create: defaultStagesData() },
+        materials: { create: defaultMaterialsData() },
       },
     });
   });
@@ -123,6 +126,7 @@ projectsRouter.post("/", async (req, res) => {
       role: "MANAGER",
       firm: firm?.org.name ?? null,
       stages,
+      materials: (await materialsFor([project.id])).get(project.id)!,
     },
   });
 });
@@ -144,6 +148,7 @@ projectsRouter.get("/:projectId", async (req, res) => {
       role: myRole,
       weeklyEmail: project.members.find((m) => m.userId === user.id)?.weeklyEmail ?? false,
       stages: (await stagesFor([project.id])).get(project.id)!,
+      materials: (await materialsFor([project.id])).get(project.id)!,
       // Clients see who works on the project, but not other clients or anyone's email.
       members:
         myRole === "CLIENT"

@@ -1,0 +1,28 @@
+# Pushes "Nothing logged today" to the team of each active site with no entry yet,
+# at 17:00 Nigerian time / 18:00 Kigali time (16:00 UTC). Like the weekly email, GitHub
+# starts it because Render's free plan has no cron jobs. Uses the same two repository
+# secrets as the weekly email: SITE_LOG_API_URL and JOBS_SECRET. Safe to run twice:
+# each site gets at most one reminder a day.
+name: Daily reminder
+
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch: # "Run workflow" button, for a manual send
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake the API (the free plan sleeps when idle)
+        run: curl --silent --show-error --retry 6 --retry-delay 20 --retry-all-errors --max-time 60 --fail "$API/api/health"
+        env:
+          API: ${{ secrets.SITE_LOG_API_URL }}
+      - name: Send the reminders
+        run: |
+          curl --silent --show-error --fail-with-body --max-time 300 \
+            -X POST -H "Authorization: Bearer $JOBS_SECRET" "$API/api/jobs/daily-reminder"
+        env:
+          API: ${{ secrets.SITE_LOG_API_URL }}
+          JOBS_SECRET: ${{ secrets.JOBS_SECRET }}

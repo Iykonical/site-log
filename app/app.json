@@ -35,6 +35,12 @@
     "plugins": [
       "expo-router",
       [
+        "expo-notifications",
+        {
+          "color": "#F28C28"
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#1F242B",

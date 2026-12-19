@@ -18,6 +18,11 @@ export type Stage = {
   // Clients' approvals of the current sign-off (absent from servers before approvals).
   approvals?: { by: { id: string; name: string }; at: string }[];
 };
+// A material on the project's list, with the builder's planned total (null: not planned).
+export type Material = { id: string; name: string; unit: string; planned: number | null; position: number };
+// One material delivered, recorded on an entry.
+export type MaterialLine = { materialId: string; quantity: number };
+
 export type ServerProject = {
   id: string;
   name: string;
@@ -26,6 +31,7 @@ export type ServerProject = {
   role: Role;
   stages?: Stage[]; // absent from servers older than stages
   firm?: string | null; // absent from servers older than firms
+  materials?: Material[]; // absent from servers older than materials
 };
 
 export type ServerEntry = {
@@ -45,6 +51,7 @@ export type ServerEntry = {
   deletedAt: string | null;
   author: { id: string; name: string };
   photos: { id: string }[];
+  materials?: MaterialLine[]; // absent from servers older than materials
 };
 
 export type EntryStatus = "synced" | "pending" | "conflict" | "failed";
@@ -69,6 +76,7 @@ export type EntryRow = {
   status: EntryStatus;
   error: string | null;
   conflictJson: string | null;
+  materialsJson: string | null; // MaterialLine[] as JSON; read it with linesOf()
 };
 
 export type PhotoRow = { id: string; entryId: string; localUri: string | null; uploaded: number; position: number };
@@ -83,8 +91,9 @@ export type OutboxItem = {
   lastError: string | null;
 };
 
-export type ProjectRow = Omit<ServerProject, "site" | "stages"> & {
+export type ProjectRow = Omit<ServerProject, "site" | "stages" | "materials"> & {
   stagesJson: string; // Stage[] as JSON; read it with stagesOf()
+  materialsJson: string; // Material[] as JSON; read it with materialsOf()
   siteLatitude: number | null;
   siteLongitude: number | null;
   siteRadiusM: number | null;
@@ -98,3 +107,6 @@ export const siteOf = (p: ProjectRow): Site | null =>
     : { latitude: p.siteLatitude, longitude: p.siteLongitude, radiusM: p.siteRadiusM };
 
 export const stagesOf = (p: ProjectRow): Stage[] => JSON.parse(p.stagesJson) as Stage[];
+export const materialsOf = (p: ProjectRow): Material[] => JSON.parse(p.materialsJson ?? "[]") as Material[];
+export const linesOf = (e: { materialsJson: string | null }): MaterialLine[] =>
+  e.materialsJson ? (JSON.parse(e.materialsJson) as MaterialLine[]) : [];

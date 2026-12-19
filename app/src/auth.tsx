@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, refreshSession, saveTokens, setSignedOutHandler } from "./lib/api";
 import { tokenStore } from "./lib/token-store";
+import { unregisterForPush } from "./push";
 import type { Challenge, Firm, Tokens, User } from "./lib/types";
 
 // After confirming an email, the server also says how the firm step chosen at signup went.
@@ -103,6 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await api("/auth/password/reset", { method: "POST", body: { challengeId, code, password }, auth: false });
       },
       logout: async () => {
+        // While still signed in: stop this phone's notifications for this account.
+        await unregisterForPush();
         const refreshToken = await tokenStore.getRefreshToken();
         // Revoke on the server if we can; log out locally either way.
         if (refreshToken) {

@@ -430,12 +430,16 @@ async function showProject(projectId) {
   const live = entries.filter((e) => !e.deletedAt);
   const isClient = project.role === "CLIENT";
   const queries = queriesPanel(projectId, project.role);
-  const ctx = { projectId, site: project.site, stageNames, ask: isClient ? queries.askAbout : null };
+  const ctxBase = { projectId, site: project.site, stageNames, ask: isClient ? queries.askAbout : null };
 
+  const materials = project.materials ?? [];
+  const materialNames = new Map(materials.map((m) => [m.id, m]));
+  const ctx = { ...ctxBase, materialNames };
   const timeline = el("section");
-  let filter = null; // a stage id, or null for every entry
+  const search = searchBar(stages, [...new Set(live.map((e) => e.author.name))].sort(), materials.length > 0, renderTimeline);
   function renderTimeline() {
-    const shown = filter ? entries.filter((e) => e.stageId === filter) : entries;
+    const f = search.value();
+    const shown = entries.filter((e) => matches(e, f));
     const days = new Map();
     for (const entry of shown) {
       if (!days.has(entry.date)) days.set(entry.date, []);
@@ -443,22 +447,16 @@ async function showProject(projectId) {
     }
     timeline.replaceChildren(
       ...nodesOf([
-        filter
-          ? el(
-              "div",
-              { class: "filter" },
-              `Showing ${stageNames.get(filter)} only · `,
-              el("button", { class: "link", onclick: () => setFilter(null) }, "Show all entries"),
-            )
-          : null,
-        shown.length === 0 ? el("p", { class: "muted" }, "No entries yet.") : null,
+        search.node,
+        f.active ? el("p", { class: "muted small" }, count(shown.length, "entry", "entries"), " · ", el("button", { class: "link small", onclick: () => search.clear() }, "Clear filters")) : null,
+        shown.length === 0 ? el("p", { class: "muted" }, f.active ? "No entries match." : "No entries yet.") : null,
         [...days].map(([day, dayEntries]) => [el("h2", {}, longDay(day)), dayEntries.map((e) => entryCard(ctx, e))]),
       ]),
     );
   }
+  // From a stage: show only its entries.
   function setFilter(stageId) {
-    filter = stageId;
-    renderTimeline();
+    search.setStage(stageId);
     timeline.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   renderTimeline();
@@ -470,6 +468,8 @@ async function showProject(projectId) {
     project.address ? el("p", { class: "muted" }, project.address) : null,
     stages.length ? stagesPanel(projectId, stages, live, setFilter, { isClient, ask: queries.askAbout }) : null,
     queries.node,
+    snagsPanel(projectId, project.role, live),
+    materials.length ? materialsPanel(projectId, isClient) : null,
     el(
       "p",
       { class: "muted small" },
@@ -768,7 +768,7 @@ function reopened(projectId, stage) {
   );
 }
 
-function entryCard({ projectId, site, stageNames, ask }, entry) {
+function entryCard({ projectId, site, stageNames, ask, materialNames }, entry) {
   const stage = entry.stageId ? stageNames.get(entry.stageId) : null;
   if (entry.deletedAt) {
     return el(
@@ -788,12 +788,14 @@ function entryCard({ projectId, site, stageNames, ask }, entry) {
 
   const location =
     entry.latitude === null ? "No location" : `Location ±${Math.round(entry.accuracyM ?? 0)} m`;
+  const lines = entry.materials ?? [];
   return el(
     "article",
-    { class: "card" },
+    { class: "card", id: `entry-${entry.id}` },
     el("div", { class: "muted small" }, `${entry.author.name} · ${location}`),
     stage ? el("div", { class: "stage-tag" }, stage) : null,
     el("p", { class: "note" }, entry.note),
+    lines.length ? el("p", { class: "delivered" }, `Delivered: ${describeLines(lines, materialNames)}`) : null,
     entry.photos.length ? el("div", { class: "photos" }, entry.photos.map(photo)) : null,
     evidenceWarnings(entry, site).map((w) => el("div", { class: "warn" }, `⚠ ${w}`)),
     el("div", { class: "muted small" }, `Logged on the phone: ${dateTime(entry.recordedAt)}`),
@@ -802,6 +804,282 @@ function entryCard({ projectId, site, stageNames, ask }, entry) {
     ask
       ? el("button", { class: "link small", onclick: () => ask({ entryId: entry.id, label: `About the entry of ${longDay(entry.date)}` }) }, "Ask about this entry")
       : null,
+  );
+}
+
+// ---- Search and filters ----------------------------------------------------------
+// Over the entries already loaded, so it's instant.
+
+function matches(entry, f) {
+  if (f.stageId && entry.stageId !== f.stageId) return false;
+  if (f.person && entry.author.name !== f.person) return false;
+  if (f.deliveries && !(entry.materials ?? []).length) return false;
+  if (f.photos && !entry.photos.length) return false;
+  if (!f.words.length) return true;
+  const text = `${entry.note} ${entry.author.name}`.toLowerCase();
+  return f.words.every((w) => text.includes(w));
+}
+
+function searchBar(stages, people, hasMaterials, onChange) {
+  const text = el("input", { type: "search", placeholder: "Search notes", "aria-label": "Search entries" });
+  const stage = el("select", { "aria-label": "Stage" }, el("option", { value: "" }, "All stages"), stages.map((s) => el("option", { value: s.id }, s.name)));
+  const person = el("select", { "aria-label": "Logged by" }, el("option", { value: "" }, "Anyone"), people.map((p) => el("option", { value: p }, p)));
+  const deliveries = el("input", { type: "checkbox" });
+  const photos = el("input", { type: "checkbox" });
+  let timer = null;
+  text.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(onChange, 150);
+  });
+  for (const input of [stage, person, deliveries, photos]) input.addEventListener("change", onChange);
+  const node = el(
+    "div",
+    { class: "search" },
+    text,
+    el(
+      "div",
+      { class: "row" },
+      stages.length ? stage : null,
+      people.length > 1 ? person : null,
+      hasMaterials ? el("label", { class: "check" }, deliveries, "Deliveries") : null,
+      el("label", { class: "check" }, photos, "With photos"),
+    ),
+  );
+  return {
+    node,
+    value() {
+      const words = text.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const f = { words, stageId: stage.value || null, person: person.value || null, deliveries: deliveries.checked, photos: photos.checked };
+      return { ...f, active: words.length > 0 || !!f.stageId || !!f.person || f.deliveries || f.photos };
+    },
+    setStage(id) {
+      stage.value = id ?? "";
+      onChange();
+    },
+    clear() {
+      text.value = "";
+      stage.value = "";
+      person.value = "";
+      deliveries.checked = false;
+      photos.checked = false;
+      onChange();
+    },
+  };
+}
+
+// ---- Materials ---------------------------------------------------------------------
+// What was planned against what arrived on site; each delivery is on a dated entry with
+// photos. Quantities only, no prices. Managers edit the list in the app.
+
+const qty = (n) => (Math.round(n * 1000) / 1000).toLocaleString();
+
+// In the project's list order, like the materials panel.
+function describeLines(lines, materialNames) {
+  const at = (l) => materialNames.get(l.materialId)?.position ?? Infinity;
+  return [...lines]
+    .sort((a, b) => at(a) - at(b))
+    .map((l) => {
+      const m = materialNames.get(l.materialId);
+      return m ? `${qty(l.quantity)} ${m.unit} of ${m.name}` : `${qty(l.quantity)} of a removed material`;
+    })
+    .join(", ");
+}
+
+function materialsPanel(projectId, isClient) {
+  const list = el("div", { class: "materials" }, el("p", { class: "muted small" }, "Loading materials…"));
+  api(`/projects/${projectId}/materials`)
+    .then(({ materials }) => {
+      const over = materials.filter((m) => m.planned !== null && m.delivered > m.planned);
+      list.replaceChildren(
+        ...nodesOf([
+          over.length ? el("div", { class: "warn" }, `More delivered than planned: ${over.map((m) => m.name).join(", ")}`) : null,
+          materials.map(materialRow),
+        ]),
+      );
+    })
+    .catch((err) => list.replaceChildren(el("p", { class: "error small" }, err.message)));
+  return el(
+    "section",
+    { class: "card", id: "materials" },
+    el("div", { class: "stages-head" }, el("strong", {}, "Materials"), el("span", { class: "muted small" }, "Planned and delivered")),
+    el(
+      "p",
+      { class: "muted small" },
+      isClient
+        ? "Each delivery is recorded on the day's entry, with photos of the load. Open one to see the entry."
+        : "Record deliveries on the day's entry in the app. Clients see these totals; edit the list in the app.",
+    ),
+    list,
+  );
+}
+
+function materialRow(m) {
+  const share = m.planned ? m.delivered / m.planned : null;
+  const overBy = m.planned !== null && m.delivered > m.planned ? m.delivered - m.planned : 0;
+  const deliveries = el(
+    "div",
+    { class: "deliveries", hidden: true },
+    m.deliveries.map((d) =>
+      el(
+        "button",
+        { class: "delivery", onclick: () => document.getElementById(`entry-${d.entryId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+        el("strong", {}, `${qty(d.quantity)} ${m.unit}`),
+        el("span", { class: "muted small" }, ` · ${longDay(d.date)} · ${d.by}`),
+        d.photoCount ? el("span", { class: "muted small" }, ` · ${count(d.photoCount, "photo", "photos")}`) : el("span", { class: "warn-text small" }, " · no photo"),
+      ),
+    ),
+  );
+  const head = el(
+    "button",
+    { class: "material-head", "aria-expanded": "false", disabled: m.deliveries.length === 0 },
+    el("span", { class: "material-name" }, m.name),
+    el("span", {}, `${qty(m.delivered)}${m.planned !== null ? ` of ${qty(m.planned)}` : ""} ${m.unit}`),
+  );
+  head.addEventListener("click", () => {
+    deliveries.hidden = !deliveries.hidden;
+    head.setAttribute("aria-expanded", String(!deliveries.hidden));
+  });
+  return el(
+    "div",
+    { class: "material" },
+    head,
+    share !== null ? el("div", { class: "bar" }, el("div", { class: "bar-fill", style: `width:${Math.min(share, 1) * 100}%` })) : null,
+    el(
+      "div",
+      { class: overBy ? "warn-text small" : "muted small" },
+      overBy
+        ? `${qty(overBy)} ${m.unit} more than planned`
+        : share !== null
+          ? `${Math.round(share * 100)}% of the planned amount delivered`
+          : m.delivered
+            ? "No planned amount set"
+            : "Nothing delivered yet",
+      m.deliveries.length ? ` · ${count(m.deliveries.length, "delivery", "deliveries")}` : "",
+    ),
+    deliveries,
+  );
+}
+
+// ---- Snags -------------------------------------------------------------------------
+// Defects to put right before handover. Anyone raises one; the team marks it fixed with
+// an entry whose photos show the fix; whoever raised it accepts the fix or reopens it.
+
+const SNAG_STATUS = { OPEN: ["Open", "open"], FIXED: ["Fixed: waiting to be accepted", "fixed"], CLOSED: ["Closed", "done"] };
+const SNAG_DID = { RAISED: "raised it", FIXED: "marked it fixed", REOPENED: "reopened it", CLOSED: "accepted it" };
+
+function snagsPanel(projectId, role, entries) {
+  const list = el("div", { class: "query-list" }, el("p", { class: "muted small" }, "Loading snags…"));
+  const countLabel = el("span", { class: "muted small" });
+  const box = errorBox();
+  const form = el(
+    "form",
+    { hidden: true },
+    el("label", {}, "What needs fixing?", el("input", { name: "title", required: true, minlength: 3, maxlength: 200 })),
+    el("label", {}, "Details (optional)", el("textarea", { name: "note", maxlength: 2000, rows: 2 })),
+    el("div", { class: "row" }, el("button", { type: "submit", class: "primary" }, "Add snag"), el("button", { type: "button", class: "link", onclick: () => (form.hidden = true) }, "Cancel")),
+  );
+  const add = el("button", { class: "link", onclick: () => ((form.hidden = false), form.querySelector("input").focus()) }, "+ Add a snag");
+  let showClosed = false;
+
+  async function load() {
+    try {
+      const { snags } = await api(`/projects/${projectId}/snags`);
+      const open = snags.filter((s) => s.status !== "CLOSED");
+      const closed = snags.filter((s) => s.status === "CLOSED");
+      countLabel.textContent = snags.length ? `${open.length} open` : "";
+      list.replaceChildren(
+        ...nodesOf([
+          open.length ? open.map((s) => snagCard(projectId, role, s, entries, load)) : el("p", { class: "muted small" }, "No open snags. Anything that needs putting right before handover goes here."),
+          closed.length
+            ? el("button", { class: "link small", onclick: () => ((showClosed = !showClosed), load()) }, showClosed ? "Hide closed snags" : `Show closed snags (${closed.length})`)
+            : null,
+          showClosed ? closed.map((s) => snagCard(projectId, role, s, entries, load)) : null,
+        ]),
+      );
+    } catch (err) {
+      list.replaceChildren(el("p", { class: "error small" }, err.message));
+    }
+  }
+  onSubmit(form, box, async (data) => {
+    await api(`/projects/${projectId}/snags`, { method: "POST", body: { title: data.get("title"), note: data.get("note") } });
+    form.reset();
+    form.hidden = true;
+    await load();
+  });
+  load();
+  return el("section", { class: "card queries", id: "snags" }, el("div", { class: "stages-head" }, el("strong", {}, "Snags"), countLabel), box, add, form, list);
+}
+
+function snagCard(projectId, role, s, entries, reload) {
+  const [label, tone] = SNAG_STATUS[s.status];
+  const box = errorBox();
+  const fixedWith = [...s.events].reverse().find((e) => e.kind === "FIXED")?.entry;
+  const proof = fixedWith ? entries.find((e) => e.id === fixedWith.id) : null;
+  const act = async (path, body, button) => {
+    button.disabled = true;
+    try {
+      await api(`/projects/${projectId}/snags/${s.id}/${path}`, { method: "POST", body });
+      await reload();
+    } catch (err) {
+      setError(box, err.message);
+      button.disabled = false;
+    }
+  };
+
+  const actions = el("div", { class: "row" });
+  const panel = el("div", { class: "snag-form", hidden: true });
+  if (s.can.fix) {
+    // Entries with photos, logged since the snag was raised.
+    const candidates = entries.filter((e) => e.photos.length && e.recordedAt >= s.createdAt).slice(0, 20);
+    actions.append(
+      el("button", {
+        class: "link small",
+        onclick: () => {
+          panel.hidden = false;
+          const select = el("select", { "aria-label": "Entry that shows the fix" }, candidates.map((e) => el("option", { value: e.id }, `${longDay(e.date)}: ${e.note.slice(0, 60)}`)));
+          const note = el("input", { placeholder: "What was done (optional)", maxlength: 2000 });
+          const go = el("button", { class: "primary", disabled: !candidates.length }, "Mark fixed");
+          go.addEventListener("click", () => act("fix", { entryId: select.value, note: note.value.trim() }, go));
+          panel.replaceChildren(
+            ...nodesOf([
+              candidates.length ? [el("label", {}, "Which entry's photos show the fix?", select), note, go] : el("p", { class: "muted small" }, "Log an entry with a photo of the fix first, then mark it fixed."),
+            ]),
+          );
+        },
+      }, "Mark fixed"),
+    );
+  }
+  if (s.can.close) {
+    const close = el("button", { class: "primary" }, s.status === "FIXED" ? "Accept the fix" : "Close");
+    close.addEventListener("click", () => act("close", {}, close));
+    actions.append(close);
+  }
+  if (s.can.reopen) {
+    actions.append(
+      el("button", {
+        class: "link small",
+        onclick: () => {
+          panel.hidden = false;
+          const note = el("textarea", { rows: 2, maxlength: 2000, placeholder: "What's still wrong?" });
+          const go = el("button", { class: "danger" }, "Reopen");
+          go.addEventListener("click", () => (note.value.trim().length < 3 ? setError(box, "Say what's still wrong.") : act("reopen", { note: note.value.trim() }, go)));
+          panel.replaceChildren(note, go);
+        },
+      }, "Reopen"),
+    );
+  }
+
+  return el(
+    "div",
+    { class: "query" },
+    el("div", { class: "query-head" }, el("strong", {}, s.title), el("span", { class: `pill ${tone}` }, label)),
+    s.byClient || s.stage ? el("div", { class: "about" }, [s.byClient ? "From the client" : null, s.stage?.name].filter(Boolean).join(" · ")) : null,
+    s.note ? el("p", { class: "note" }, s.note) : null,
+    s.status !== "OPEN" && proof?.photos.length ? el("div", {}, el("div", { class: "muted small" }, `The fix · ${longDay(proof.date)}`), el("div", { class: "photos" }, proof.photos.map(photo))) : null,
+    el("div", { class: "muted small" }, s.events.map((e) => el("div", {}, `${e.by.name} ${SNAG_DID[e.kind]} · ${dateTime(e.at)}${e.note && e.kind !== "RAISED" ? `: ${e.note}` : ""}`))),
+    box,
+    actions.children.length ? actions : null,
+    panel,
   );
 }
 

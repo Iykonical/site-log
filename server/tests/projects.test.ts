@@ -26,6 +26,7 @@ describe("projects", () => {
         lastEntryAt: expect.any(String),
         coverPhotoId: null, // the entry has no photo
         stages: expect.any(Array),
+        materials: expect.any(Array),
       },
     ]);
     expect(res.body.projects[0].stages).toHaveLength(11);

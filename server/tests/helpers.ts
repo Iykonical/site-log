@@ -1,3 +1,4 @@
+import { MemoryPushSender, setPushSender } from "../src/lib/push.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import request from "supertest";
@@ -30,6 +31,10 @@ export type TestUser = {
 // Emails sent while tests run (sign-in codes among them), so tests can read the codes.
 export const testMailer = new MemoryMailer();
 setMailer(testMailer);
+
+// Pushes sent while tests run; nothing goes to Expo.
+export const testPush = new MemoryPushSender();
+setPushSender(testPush);
 
 // The 6-digit code in the latest email to this address.
 export function lastCode(email: string): string {

@@ -132,6 +132,7 @@ stagesRouter.post("/stages/:stageId/complete", async (req, res) => {
       ...(note ? [`Their note: ${note}`] : []),
     ],
     action: "Open the project in the Site Log app to look at the photos, then approve the stage or ask a question.",
+    push: { title: `${stage.name} is signed off`, body: `${project.name}: look at the photos and approve it.`, data: { projectId, screen: "stages" } },
   });
   res.json({ stages: await stagesJson(projectId) });
 });

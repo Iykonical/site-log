@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import type { EntryRow, EntryStatus, PhotoRow, ProjectRow, ServerEntry, ServerProject, Stage } from "./types.ts";
+import type { EntryRow, EntryStatus, Material, MaterialLine, PhotoRow, ProjectRow, ServerEntry, ServerProject, Stage } from "./types.ts";
 
 // Everything the app reads and writes locally. Screens call these; the sync engine
 // moves the changes to and from the server.
@@ -90,12 +90,13 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
     }
     for (const [position, p] of projects.entries()) {
       await tx.run(
-        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM, stagesJson, firm)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO projects (id, name, address, role, position, siteLatitude, siteLongitude, siteRadiusM, stagesJson, firm,
+           materialsJson)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, address = excluded.address,
            role = excluded.role, position = excluded.position, siteLatitude = excluded.siteLatitude,
            siteLongitude = excluded.siteLongitude, siteRadiusM = excluded.siteRadiusM, stagesJson = excluded.stagesJson,
-           firm = excluded.firm`,
+           firm = excluded.firm, materialsJson = excluded.materialsJson`,
         [
           p.id,
           p.name,
@@ -107,6 +108,7 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
           p.site?.radiusM ?? null,
           JSON.stringify(p.stages ?? []),
           p.firm ?? null,
+          JSON.stringify(p.materials ?? []),
         ],
       );
     }
@@ -117,6 +119,12 @@ export async function replaceProjects(db: Db, projects: ServerProject[]): Promis
 // After a stage change on the server, show it at once instead of waiting for a sync.
 export async function setLocalStages(db: Db, projectId: string, stages: Stage[]) {
   await db.run("UPDATE projects SET stagesJson = ? WHERE id = ?", [JSON.stringify(stages), projectId]);
+  notifyLocalChange();
+}
+
+// After a materials change on the server, show it at once instead of waiting for a sync.
+export async function setLocalMaterials(db: Db, projectId: string, materials: Material[]) {
+  await db.run("UPDATE projects SET materialsJson = ? WHERE id = ?", [JSON.stringify(materials), projectId]);
   notifyLocalChange();
 }
 
@@ -155,6 +163,8 @@ export type Draft = {
   stageId: string | null;
   recordedAt: string;
   author: { id: string; name: string };
+  // Materials delivered; empty for none.
+  materials: MaterialLine[];
 };
 
 // Saves a new or edited entry on the phone and queues it for upload. Works offline.
@@ -166,13 +176,23 @@ export async function saveEntry(db: Db, draft: Draft, newPhotos: { id: string; l
       if (existing.status === "conflict") throw new Error("Resolve the conflict on this entry first.");
       await tx.run(
         `UPDATE entries SET date = ?, note = ?, stageId = ?, latitude = ?, longitude = ?, accuracyM = ?,
-           localRev = localRev + 1, status = 'pending', error = NULL WHERE id = ?`,
-        [draft.date, draft.note, draft.stageId, draft.latitude, draft.longitude, draft.accuracyM, draft.id],
+           materialsJson = ?, localRev = localRev + 1, status = 'pending', error = NULL WHERE id = ?`,
+        [
+          draft.date,
+          draft.note,
+          draft.stageId,
+          draft.latitude,
+          draft.longitude,
+          draft.accuracyM,
+          JSON.stringify(draft.materials),
+          draft.id,
+        ],
       );
     } else {
       await tx.run(
         `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
-           recordedAt, authorId, authorName, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+           recordedAt, authorId, authorName, materialsJson, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         [
           draft.id,
           draft.projectId,
@@ -186,6 +206,7 @@ export async function saveEntry(db: Db, draft: Draft, newPhotos: { id: string; l
           draft.recordedAt,
           draft.author.id,
           draft.author.name,
+          JSON.stringify(draft.materials),
         ],
       );
     }
@@ -247,9 +268,9 @@ export async function keepMine(db: Db, id: string, newId: () => string) {
     const copyId = newId();
     await tx.run(
       `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
-         recordedAt, authorId, authorName, status)
+         recordedAt, authorId, authorName, materialsJson, status)
        SELECT ?, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation, recordedAt,
-         authorId, authorName, 'pending'
+         authorId, authorName, materialsJson, 'pending'
        FROM entries WHERE id = ?`,
       [copyId, id],
     );
@@ -386,9 +407,10 @@ export async function removeEntry(tx: Db, id: string) {
 export async function writeServerFields(tx: Db, e: ServerEntry) {
   await tx.run(
     `INSERT INTO entries (id, projectId, date, note, stageId, latitude, longitude, accuracyM, mockedLocation,
-       recordedAt, receivedAt, authorId, authorName, serverVersion, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
+       recordedAt, receivedAt, authorId, authorName, serverVersion, materialsJson, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'synced')
      ON CONFLICT (id) DO UPDATE SET date = excluded.date, note = excluded.note, stageId = excluded.stageId,
+       materialsJson = excluded.materialsJson,
        latitude = excluded.latitude, longitude = excluded.longitude, accuracyM = excluded.accuracyM,
        mockedLocation = excluded.mockedLocation, recordedAt = excluded.recordedAt,
        receivedAt = excluded.receivedAt, authorId = excluded.authorId, authorName = excluded.authorName,
@@ -408,6 +430,7 @@ export async function writeServerFields(tx: Db, e: ServerEntry) {
       e.author.id,
       e.author.name,
       e.version,
+      e.materials ? JSON.stringify(e.materials) : null,
     ],
   );
 }

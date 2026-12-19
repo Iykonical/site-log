@@ -92,6 +92,7 @@ export async function phone(user: TestUser) {
         stageId: null,
         recordedAt: new Date().toISOString(),
         author: { id: user.user.id, name: user.user.name },
+        materials: [],
         ...overrides,
       };
     },

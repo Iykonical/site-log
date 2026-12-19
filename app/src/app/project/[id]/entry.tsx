@@ -36,7 +36,8 @@ import {
 } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
 import { currentStage } from "../../../sync/stage-progress";
-import { siteOf, stagesOf, type ServerEntry } from "../../../sync/types";
+import { linesOf, materialsOf, siteOf, stagesOf, type ServerEntry } from "../../../sync/types";
+import { MaterialsEditor, readLines, toDrafts, type LineDraft } from "../../../materials-lines";
 import { StagePicker } from "../../../stage-picker";
 import { Thumb } from "../../../thumb";
 import { Banner, Button, Centered, colors, confirm } from "../../../ui";
@@ -78,6 +79,7 @@ function EntryForm({
   const project = useLocalQuery((db) => getProject(db, projectId), [projectId]);
   const site = project ? siteOf(project) : null;
   const stages = project ? stagesOf(project) : [];
+  const materials = project ? materialsOf(project) : [];
   const entries = useLocalQuery(
     (db) => listEntries(db, projectId),
     [projectId],
@@ -92,6 +94,7 @@ function EntryForm({
   const [date, setDate] = useState(existing?.date ?? localDate());
   const [note, setNote] = useState(existing?.note ?? "");
   const [newPhotos, setNewPhotos] = useState<NewPhoto[]>([]);
+  const [lines, setLines] = useState<LineDraft[]>(() => toDrafts(existing ? linesOf(existing) : []));
   // undefined: not chosen yet, so suggest the stage work is currently on.
   const [chosenStageId, setChosenStageId] = useState<string | null | undefined>(
     existing ? existing.stageId : undefined,
@@ -140,6 +143,8 @@ function EntryForm({
     run(async () => {
       if (stages.length > 0 && !stageId)
         throw new Error("Choose the stage this entry is about.");
+      const delivered = readLines(lines, materials);
+      if (typeof delivered === "string") throw new Error(delivered);
       const fix =
         typeof location === "object" && location.status === "ok"
           ? location.fix
@@ -165,6 +170,7 @@ function EntryForm({
             : (fix?.mocked ?? false),
           stageId,
           recordedAt,
+          materials: delivered,
           author: existing
             ? { id: existing.authorId, name: existing.authorName }
             : { id: user.id, name: user.name },
@@ -323,6 +329,8 @@ function EntryForm({
               editable={!busy}
             />
           </View>
+
+          <MaterialsEditor materials={materials} value={lines} onChange={setLines} disabled={busy} />
 
           <View style={{ gap: 8 }}>
             <Text style={styles.label}>Photos</Text>

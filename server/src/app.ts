@@ -19,6 +19,9 @@ import { projectsRouter } from "./routes/projects.ts";
 import { planRouter } from "./routes/plan.ts";
 import { accountRouter } from "./routes/account.ts";
 import { firmsRouter } from "./routes/firms.ts";
+import { materialsRouter } from "./routes/materials.ts";
+import { snagsRouter } from "./routes/snags.ts";
+import { pushRouter } from "./routes/push.ts";
 
 const PORTAL_DIR = fileURLToPath(new URL("../public/portal", import.meta.url));
 
@@ -80,11 +83,14 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   app.use("/api/firms", firmsRouter);
   app.use("/api/plan", planRouter);
   app.use("/api/account", accountRouter);
+  app.use("/api/push", pushRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);
   app.use("/api/projects/:projectId", stagesRouter);
   app.use("/api/projects/:projectId", feedbackRouter);
+  app.use("/api/projects/:projectId", materialsRouter);
+  app.use("/api/projects/:projectId", snagsRouter);
   app.use("/api/projects/:projectId", projectEmailRouter);
   app.use("/api/email", emailRouter);
   app.use("/api/jobs", jobsRouter);

@@ -1,6 +1,6 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
@@ -16,7 +16,8 @@ import { useLocalQuery } from "../../../sync/local";
 import { currentStage, progressText, stageProgress } from "../../../sync/stage-progress";
 import { getProject, listEntries, type EntryView } from "../../../sync/store";
 import { requestSync } from "../../../sync/sync-service";
-import { siteOf, stagesOf, type ProjectRow, type Site } from "../../../sync/types";
+import { linesOf, materialsOf, siteOf, stagesOf, type Material, type ProjectRow, type Site, type Stage } from "../../../sync/types";
+import { describeLines } from "../../../materials-lines";
 import { Thumb } from "../../../thumb";
 import { Centered, colors, EmptyState, Icon, Pill, ProgressBar, radius, shadow, type IconName } from "../../../ui";
 
@@ -31,19 +32,29 @@ export default function ProjectScreen() {
   const fetchQueries = useCallback(() => api<{ open: number }>(`/projects/${id}/queries`), [id]);
   const queries = useRemote(fetchQueries, "");
   // Again on coming back (from the queries, say), so the count is current.
+  // Snags not yet closed, for the board's button.
+  const fetchSnags = useCallback(() => api<{ snags: { status: string }[] }>(`/projects/${id}/snags`), [id]);
+  const snags = useRemote(fetchSnags, "");
+  const openSnags = snags.data ? snags.data.snags.filter((s) => s.status !== "CLOSED").length : null;
   const reloadQueries = queries.reload;
+  const reloadSnags = snags.reload;
   useFocusEffect(
     useCallback(() => {
       reloadQueries();
-    }, [reloadQueries]),
+      reloadSnags();
+    }, [reloadQueries, reloadSnags]),
   );
+
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const shown = useMemo(() => (entries ? applyFilter(entries, filter) : undefined), [entries, filter]);
+  const filtering = isFiltering(filter);
 
   // Group entries by site day, newest day first (the query already sorts them).
   const sections = useMemo(() => {
     const byDate = new Map<string, EntryView[]>();
-    for (const e of entries ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
+    for (const e of shown ?? []) byDate.set(e.date, [...(byDate.get(e.date) ?? []), e]);
     return [...byDate].map(([date, data]) => ({ title: formatDay(date), data }));
-  }, [entries]);
+  }, [shown]);
 
   if (project === null) {
     // Removed from the project, or it was deleted, since this screen opened.
@@ -78,7 +89,7 @@ export default function ProjectScreen() {
             tintColor={colors.accent}
             onRefresh={async () => {
               setRefreshing(true);
-              await Promise.all([requestSync(), queries.reload()]);
+              await Promise.all([requestSync(), queries.reload(), snags.reload()]);
               setRefreshing(false);
             }}
           />
@@ -86,17 +97,28 @@ export default function ProjectScreen() {
         ListHeaderComponent={
           project && entries ? (
             <View>
-              <Board project={project} entries={entries} openQueries={queries.data?.open ?? null} />
+              <Board project={project} entries={entries} openQueries={queries.data?.open ?? null} openSnags={openSnags} />
               <View style={styles.panels}>
                 <SyncBar />
                 <SitePanel project={project} />
                 <InviteClient project={project} />
+                {entries.length > 0 && (
+                  <FilterBar
+                    filter={filter}
+                    onChange={setFilter}
+                    stages={stagesOf(project)}
+                    people={[...new Set(entries.map((e) => e.authorName))].sort()}
+                    count={filtering ? (shown?.length ?? 0) : null}
+                  />
+                )}
               </View>
             </View>
           ) : undefined
         }
         ListEmptyComponent={
-          entries ? (
+          entries && filtering ? (
+            <EmptyState icon="search" title="No matching entries" body="Try other words, or clear the filters." />
+          ) : entries ? (
             <EmptyState
               icon="camera"
               title={isClient ? "No updates yet" : "Log the first day"}
@@ -114,6 +136,7 @@ export default function ProjectScreen() {
             entry={item}
             site={project ? siteOf(project) : null}
             stage={project ? stageName(stagesOf(project), item.stageId) : null}
+            materials={project ? materialsOf(project) : []}
             onPress={
               canEdit(item)
                 ? () => router.push({ pathname: "/project/[id]/entry", params: { id, entryId: item.id } })
@@ -147,7 +170,17 @@ export default function ProjectScreen() {
 }
 
 // The dark header board: where the build stands, and the project's tools.
-function Board({ project, entries, openQueries }: { project: ProjectRow; entries: EntryView[]; openQueries: number | null }) {
+function Board({
+  project,
+  entries,
+  openQueries,
+  openSnags,
+}: {
+  project: ProjectRow;
+  entries: EntryView[];
+  openQueries: number | null;
+  openSnags: number | null;
+}) {
   const stages = stagesOf(project);
   const done = stages.filter((s) => s.completedAt).length;
   const current = currentStage(stages, entries);
@@ -155,7 +188,9 @@ function Board({ project, entries, openQueries }: { project: ProjectRow; entries
   const behind = progress?.kind === "in-progress" && progress.behindBy > 0;
   // "Day 10 of 14 · on track" → detail "Day 10 of 14", status "on track".
   const [detail, status] = progress ? splitProgress(progressText(progress)) : [null, null];
-  const go = (pathname: "/project/[id]/stages" | "/project/[id]/report" | "/project/[id]/queries") =>
+  const go = (
+    pathname: "/project/[id]/stages" | "/project/[id]/report" | "/project/[id]/queries" | "/project/[id]/snags" | "/project/[id]/materials",
+  ) =>
     router.push({ pathname, params: { id: project.id } });
 
   return (
@@ -195,6 +230,8 @@ function Board({ project, entries, openQueries }: { project: ProjectRow; entries
           label={openQueries ? `Queries (${openQueries})` : "Queries"}
           onPress={() => go("/project/[id]/queries")}
         />
+        <Action icon="tool" label={openSnags ? `Snags (${openSnags})` : "Snags"} onPress={() => go("/project/[id]/snags")} />
+        <Action icon="truck" label="Materials" onPress={() => go("/project/[id]/materials")} />
       </View>
     </View>
   );
@@ -218,6 +255,97 @@ function Action({ icon, label, onPress }: { icon: IconName; label: string; onPre
   );
 }
 
+// ---- Search and filters ----------------------------------------------------------
+// Done on the phone, over the entries it already holds, so it works with no signal.
+
+type Filter = { text: string; stageId: string | null; person: string | null; deliveries: boolean; photos: boolean };
+const NO_FILTER: Filter = { text: "", stageId: null, person: null, deliveries: false, photos: false };
+const isFiltering = (f: Filter) => f.text.trim() !== "" || f.stageId !== null || f.person !== null || f.deliveries || f.photos;
+
+function applyFilter(entries: EntryView[], f: Filter): EntryView[] {
+  // Every word must appear in the note or the author's name, in any order.
+  const words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
+  return entries.filter((e) => {
+    if (f.stageId && e.stageId !== f.stageId) return false;
+    if (f.person && e.authorName !== f.person) return false;
+    if (f.deliveries && linesOf(e).length === 0) return false;
+    if (f.photos && e.photos.length === 0) return false;
+    const haystack = `${e.note} ${e.authorName}`.toLowerCase();
+    return words.every((w) => haystack.includes(w));
+  });
+}
+
+function FilterBar({
+  filter,
+  onChange,
+  stages,
+  people,
+  count,
+}: {
+  filter: Filter;
+  onChange: (f: Filter) => void;
+  stages: Stage[];
+  people: string[];
+  count: number | null; // entries shown, when filtering
+}) {
+  const set = (patch: Partial<Filter>) => onChange({ ...filter, ...patch });
+  return (
+    <View style={{ gap: 8, marginTop: 4 }}>
+      <View style={styles.search}>
+        <Icon name="search" size={16} color={colors.faint} />
+        <TextInput
+          value={filter.text}
+          onChangeText={(text) => set({ text })}
+          placeholder="Search notes"
+          placeholderTextColor={colors.faint}
+          style={styles.searchInput}
+          returnKeyType="search"
+          autoCorrect={false}
+          accessibilityLabel="Search entries"
+        />
+        {filter.text !== "" && (
+          <Pressable onPress={() => set({ text: "" })} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear search">
+            <Icon name="x" size={16} color={colors.muted} />
+          </Pressable>
+        )}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+        <Chip label="Deliveries" icon="truck" on={filter.deliveries} onPress={() => set({ deliveries: !filter.deliveries })} />
+        <Chip label="With photos" icon="image" on={filter.photos} onPress={() => set({ photos: !filter.photos })} />
+        {stages.map((s) => (
+          <Chip key={s.id} label={s.name} on={filter.stageId === s.id} onPress={() => set({ stageId: filter.stageId === s.id ? null : s.id })} />
+        ))}
+        {people.length > 1 &&
+          people.map((p) => (
+            <Chip key={p} label={p} icon="user" on={filter.person === p} onPress={() => set({ person: filter.person === p ? null : p })} />
+          ))}
+      </ScrollView>
+      {count !== null && (
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <Text style={styles.found}>{count === 1 ? "1 entry" : `${count} entries`}</Text>
+          <Pressable onPress={() => onChange(NO_FILTER)} hitSlop={8} accessibilityRole="button">
+            <Text style={styles.askText}>Clear filters</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Chip({ label, icon, on, onPress }: { label: string; icon?: IconName; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: on }}
+      style={[styles.chip, on && styles.chipOn]}
+    >
+      {icon && <Icon name={icon} size={13} color={on ? colors.inkText : colors.muted} />}
+      <Text style={[styles.chipText, on && styles.chipTextOn]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const BADGES = {
   pending: { text: "Waiting to upload", tone: "neutral", icon: "upload-cloud" },
   conflict: { text: "Changed on another device: tap to choose", tone: "danger", icon: "git-merge" },
@@ -228,12 +356,14 @@ function EntryCard({
   entry,
   site,
   stage,
+  materials,
   onPress,
   onAsk,
 }: {
   entry: EntryView;
   site: Site | null;
   stage: string | null;
+  materials: Material[];
   onPress?: () => void;
   onAsk?: () => void; // clients: ask the builder about this entry
 }) {
@@ -273,6 +403,12 @@ function EntryCard({
           </View>
         )}
         <Text style={styles.note}>{entry.note}</Text>
+        {linesOf(entry).length > 0 && (
+          <View style={styles.delivered}>
+            <Icon name="truck" size={14} color={colors.accent} />
+            <Text style={styles.deliveredText}>Delivered: {describeLines(linesOf(entry), materials)}</Text>
+          </View>
+        )}
         <EvidenceWarnings entry={entry} site={site} />
         <Text style={styles.meta}>
           {entry.authorName} · {time}
@@ -310,9 +446,10 @@ const styles = StyleSheet.create({
   stageName: { color: colors.inkText, fontSize: 24, fontWeight: "800", flexShrink: 1 },
   status: { color: colors.inkGood, fontSize: 14, fontWeight: "700" },
   detail: { color: colors.inkMuted, fontSize: 13 },
-  actions: { flexDirection: "row", gap: 10, marginTop: 12 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 12 },
   action: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: "30%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -346,6 +483,35 @@ const styles = StyleSheet.create({
   pills: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   note: { fontSize: 16, color: colors.text, lineHeight: 23 },
   meta: { fontSize: 13, color: colors.muted },
+  delivered: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  deliveredText: { flex: 1, fontSize: 14, color: colors.text, fontWeight: "600" },
+  search: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: colors.card,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 12,
+  },
+  searchInput: { flex: 1, fontSize: 16, color: colors.text, paddingVertical: 10 },
+  chips: { gap: 8, paddingVertical: 2 },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.card,
+  },
+  chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  chipText: { fontSize: 14, fontWeight: "600", color: colors.text },
+  chipTextOn: { color: colors.inkText },
+  found: { fontSize: 13, color: colors.muted },
   fab: {
     position: "absolute",
     right: 20,

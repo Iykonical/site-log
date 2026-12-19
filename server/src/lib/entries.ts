@@ -22,6 +22,8 @@ export const entrySelect = {
   // How many times the note or date was edited; earlier versions are at /history.
   _count: { select: { versions: true } },
   photos: { select: { id: true, contentType: true, sizeBytes: true }, orderBy: { createdAt: "asc" } },
+  // Materials delivered, recorded on this entry.
+  materials: { select: { materialId: true, quantity: true }, orderBy: { materialId: "asc" } },
 } satisfies Prisma.EntrySelect;
 
 type SelectedEntry = Prisma.EntryGetPayload<{ select: typeof entrySelect }>;
