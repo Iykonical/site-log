@@ -4,3 +4,8 @@ node_modules
 /uploads
 /uploads-test
 email-previews/
+# Other env files (e.g. .env.production for scripts run against the live database)
+# hold secrets too. The two below are safe to share and stay tracked.
+.env.*
+!.env.example
+!.env.test
