@@ -16,6 +16,10 @@ model User {
   emailVerifiedAt  DateTime?
   // A code by email at each sign-in. Firm owners and admins need it whatever this says.
   twoFactorEnabled Boolean         @default(false)
+  // Set when the person deleted their account. The row stays only so past entries,
+  // sign-offs and queries keep pointing at someone: its email, name and password are
+  // replaced at that moment (see lib/account-deletion.ts).
+  deletedAt        DateTime?
   challenges       AuthChallenge[]
   orgMemberships   OrgMember[]
   orgInvitesSent   OrgInvite[]     @relation("OrgInviteCreatedBy")
@@ -280,6 +284,7 @@ enum ChallengePurpose {
   VERIFY_EMAIL
   LOGIN
   RESET_PASSWORD
+  DELETE_ACCOUNT
 }
 
 // A six-digit code sent by email: to prove an address, as the second step of a

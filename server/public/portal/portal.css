@@ -27,6 +27,8 @@ input { font: inherit; padding: 10px; border: 1px solid var(--border); border-ra
 button { font: inherit; cursor: pointer; }
 .primary { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; }
 .primary:disabled { opacity: .6; cursor: default; }
+.danger { background: var(--danger); color: #fff; border: 0; border-radius: 8px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
+.danger:disabled { opacity: .6; cursor: default; }
 .link { background: none; border: 0; color: var(--accent); padding: 0; font-weight: 600; }
 .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
 .history { border-left: 3px solid var(--border); padding-left: 10px; margin-top: 8px; }

@@ -35,6 +35,7 @@ const SUBJECTS: Record<ChallengePurpose, string> = {
   VERIFY_EMAIL: "confirm your email",
   LOGIN: "your sign-in code",
   RESET_PASSWORD: "reset your password",
+  DELETE_ACCOUNT: "delete your account",
 };
 
 async function deliver(to: string, purpose: ChallengePurpose, code: string, id: string) {
@@ -42,6 +43,7 @@ async function deliver(to: string, purpose: ChallengePurpose, code: string, id: 
     VERIFY_EMAIL: "to confirm your email address",
     LOGIN: "to finish signing in",
     RESET_PASSWORD: "to reset your password",
+    DELETE_ACCOUNT: "to delete your Site Log account. This can't be undone",
   }[purpose];
   const text = `Your Site Log code is ${code}.\n\nEnter it ${what}. It expires in ${CODE_MINUTES} minutes.\n\nIf you didn't ask for this, ignore this email: nothing changes without the code.`;
   const html = `<div style="font-family:system-ui,sans-serif;color:#1C2430;max-width:480px">

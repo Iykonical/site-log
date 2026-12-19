@@ -1,5 +1,5 @@
-import { router } from "expo-router";
-import { useCallback, useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useAuth, useUser } from "../auth";
 import { api, errorMessage } from "../lib/api";
@@ -32,6 +32,14 @@ export default function AccountScreen() {
     return { firm: mine.firm, security: me.security, plan };
   }, []);
   const { data, error, reload: load, setData } = useRemote(fetcher, "You're offline. Firm and security settings need a connection.");
+  // Back from the staff screen, the firm role may have changed (a hand-over).
+  const firstFocus = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      if (firstFocus.current) firstFocus.current = false;
+      else void load();
+    }, [load]),
+  );
   // Someone who only follows projects as a client has no use for firm setup.
   const projects = useLocalQuery(listProjects, []);
   const onlyClient = !!projects?.length && projects.every((p) => p.role === "CLIENT");
@@ -79,6 +87,10 @@ export default function AccountScreen() {
 
       <SectionTitle>This phone</SectionTitle>
       <LogOut />
+      <SectionTitle>Your account</SectionTitle>
+      <Card style={{ padding: 0, overflow: "hidden" }}>
+        <Row icon="trash-2" title="Delete account" tone="danger" onPress={() => router.push("/delete-account")} />
+      </Card>
     </ScrollView>
   );
 }

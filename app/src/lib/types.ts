@@ -5,7 +5,7 @@ export type Tokens = { accessToken: string; refreshToken: string; accessTokenExp
 // A code was emailed and must be entered before signing in (or to reset a password).
 export type Challenge = {
   id: string;
-  purpose: "VERIFY_EMAIL" | "LOGIN" | "RESET_PASSWORD";
+  purpose: "VERIFY_EMAIL" | "LOGIN" | "RESET_PASSWORD" | "DELETE_ACCOUNT";
   email: string; // masked: "a**@example.com"
   expiresAt: string;
 };

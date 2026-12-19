@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useUser } from "../auth";
@@ -7,7 +7,7 @@ import { FIRM_ROLES } from "../lib/firm";
 import type { FirmRole } from "../lib/types";
 import { useRemote } from "../lib/use-remote";
 import { requestSync } from "../sync/sync-service";
-import { Banner, Button, Card, colors, confirm, Icon, Pill, SectionTitle } from "../ui";
+import { Banner, Button, Card, colors, confirm, Field, Icon, Pill, SectionTitle } from "../ui";
 import { isPlanLimit } from "../lib/plan";
 import { SeePlans } from "../see-plans";
 
@@ -295,6 +295,7 @@ function Member({
               <Button title="Remove from firm" variant="danger" icon="user-x" onPress={remove} loading={busy === "remove"} />
             </>
           )}
+          {myRole === "OWNER" && member.id !== me.id && <MakeOwner firmId={firmId} member={member} />}
         </View>
       )}
     </Card>
@@ -335,3 +336,45 @@ const styles = StyleSheet.create({
   boxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   checkText: { fontSize: 15, color: colors.text, flex: 1 },
 });
+
+// The owner hands the firm to someone on its staff, with their password. Needed before
+// an owner can delete their account. The owner stays on as an admin (or a manager on a
+// plan without admins), so this screen no longer fits: back to Account, which reloads.
+function MakeOwner({ firmId, member }: { firmId: string; member: StaffMember }) {
+  const [asking, setAsking] = useState(false);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    if (!password) return setError("Enter your password.");
+    const ok = await confirm(
+      `Make ${member.name} the owner?`,
+      "They'll manage the firm, its admins and its plan. You stay on as an admin, or a manager if the plan has no admins. Only they can hand it back.",
+      "Make owner",
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/firms/${firmId}/owner`, { method: "POST", body: { userId: member.id, password } });
+      router.back();
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
+  if (!asking) return <Button title="Make owner" variant="ghost" icon="key" onPress={() => setAsking(true)} />;
+  return (
+    <View style={{ gap: 10 }}>
+      <Text style={styles.label}>Make owner</Text>
+      {error && <Banner>{error}</Banner>}
+      <Field label="Your password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" autoFocus />
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        <Button title="Cancel" variant="secondary" onPress={() => setAsking(false)} style={{ flex: 1 }} />
+        <Button title="Make owner" onPress={submit} loading={busy} style={{ flex: 1 }} />
+      </View>
+    </View>
+  );
+}

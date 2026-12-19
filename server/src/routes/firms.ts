@@ -3,10 +3,12 @@ import { z } from "zod";
 import type { OrgRole } from "../../generated/prisma/client.ts";
 import { prisma } from "../db.ts";
 import { requireManager } from "../lib/access.ts";
+import { checkPassword } from "../lib/auth.ts";
+import { notify } from "../lib/notify.ts";
 import { createFirm, hashInviteCode, joinFirm, myFirm, newInviteCode, prettyCode } from "../lib/firm-setup.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { idParam } from "../lib/ids.ts";
-import { ACTIVE_DAYS, assertCanAddFirmStaff, assertCanAddSite, assertCanHaveAdmins } from "../lib/plans.ts";
+import { ACTIVE_DAYS, assertCanAddFirmStaff, assertCanAddSite, assertCanHaveAdmins, planOf } from "../lib/plans.ts";
 import { parse } from "../lib/validate.ts";
 import { currentUser, requireAuth } from "../middleware/require-auth.ts";
 
@@ -21,6 +23,7 @@ const staffRole = z.enum(["ADMIN", "MANAGER", "SUPERVISOR"]);
 const nameSchema = z.object({ name: z.string().trim().min(2).max(120) });
 const roleSchema = z.object({ role: staffRole });
 const joinSchema = z.object({ code: z.string().max(40) });
+const ownerSchema = z.object({ userId: z.uuid(), password: z.string().min(1).max(72) });
 
 const notFound = () => new HttpError(404, "Firm not found");
 
@@ -173,6 +176,47 @@ firmsRouter.patch("/:firmId/staff/:userId", async (req, res) => {
   // A new admin signs in again, this time with the emailed code.
   if (role === "ADMIN" && target.role !== "ADMIN") await signOutEverywhere(targetId);
   res.json({ staff: { id: targetId, role } });
+});
+
+// The owner hands the firm to someone on its staff, with their password. The new owner
+// signs in again with an emailed code; the old one stays on as an admin (a manager on a
+// plan without admins). Needed before an owner can delete their account.
+firmsRouter.post("/:firmId/owner", async (req, res) => {
+  const user = currentUser(req);
+  const firmId = idParam(req.params.firmId, "Firm");
+  const { userId: targetId, password } = parse(ownerSchema, req.body);
+  const myRole = await requireFirmAdmin(firmId, user.id);
+  if (myRole !== "OWNER") throw new HttpError(403, "Only the owner can hand the firm to someone else");
+  if (targetId === user.id) throw new HttpError(400, "You already own this firm");
+  const me = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+  // 403, not 401: a wrong password isn't an ended session, so the app and web page
+  // must not sign the person out over it.
+  if (!(await checkPassword(password, me.passwordHash))) throw new HttpError(403, "Incorrect password");
+
+  const { limits } = await planOf({ orgId: firmId });
+  const myNewRole: OrgRole = limits.admins ? "ADMIN" : "MANAGER";
+  const firm = await prisma.$transaction(async (tx) => {
+    // Under a lock on the firm, so two hand-overs at once can't leave two owners.
+    await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${firmId}::uuid FOR UPDATE`;
+    const target = await tx.orgMember.findUnique({
+      where: { orgId_userId: { orgId: firmId, userId: targetId } },
+      include: { user: { select: { name: true, email: true } }, org: { select: { name: true } } },
+    });
+    if (!target) throw new HttpError(404, "Staff member not found");
+    const still = await tx.orgMember.findUnique({ where: { orgId_userId: { orgId: firmId, userId: user.id } } });
+    if (still?.role !== "OWNER") throw new HttpError(403, "Only the owner can hand the firm to someone else");
+    await tx.orgMember.update({ where: { orgId_userId: { orgId: firmId, userId: user.id } }, data: { role: myNewRole } });
+    await tx.orgMember.update({ where: { orgId_userId: { orgId: firmId, userId: targetId } }, data: { role: "OWNER" } });
+    return target;
+  });
+  // Owners need the emailed code at sign-in: the new one signs in again with it.
+  await signOutEverywhere(targetId);
+  await notify([firm.user], {
+    subject: `Site Log: you now own ${firm.org.name}`,
+    lines: [`${user.name} made you the owner of ${firm.org.name} on Site Log. You can now add and remove admins and staff, and change the firm's plan.`],
+    action: "Sign in to the Site Log app again: you'll be asked for a code sent to this address.",
+  });
+  res.json({ owner: { id: targetId }, myRole: myNewRole });
 });
 
 // Removes someone from the staff and from every project of the firm. Anyone but the

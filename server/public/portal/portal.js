@@ -159,9 +159,9 @@ function showLogin(message, notice) {
   );
   onSubmit(form, box, async (data) => {
     const body = await authPost("/auth/web/login", { email: data.get("email"), password: data.get("password") });
-    if (body.challenge) return showCode(body.challenge, showProjects);
+    if (body.challenge) return showCode(body.challenge, home);
     signedIn(body);
-    await showProjects();
+    await home();
   });
   const forgot = el("button", { type: "button", class: "link" }, "Forgot password?");
   forgot.addEventListener("click", showForgot);
@@ -993,6 +993,98 @@ async function showPlans() {
   );
 }
 
+// ---- deleting an account ------------------------------------------------------------
+// Reached from the footer, or from /delete-account (which links to #delete), so people
+// without the app can delete their account too. What it does: server lib/account-deletion.ts.
+const wantsDelete = () => location.hash === "#delete";
+const home = () => (wantsDelete() ? showDeleteAccount() : showProjects());
+
+function leaveDeleteView() {
+  if (wantsDelete()) history.replaceState(null, "", location.pathname);
+  return showProjects();
+}
+
+async function showDeleteAccount() {
+  const plan = await api("/account/deletion");
+  const names = (items) => items.map((p) => p.name).join(", ");
+  const n = plan.deleteProjects.length;
+  const deleted = [
+    "Your name, email address and password. You can make a new account with the same email later.",
+    "Every phone and browser you're signed in on.",
+    n > 0 && `${n === 1 ? "This project, which only you are on" : "These projects, which only you are on"}, with all ${n === 1 ? "its" : "their"} entries and photos: ${names(plan.deleteProjects)}.`,
+    plan.deleteFirm && `Your firm, ${plan.deleteFirm.name}.`,
+    plan.leaveFirm && `Your place on the staff of ${plan.leaveFirm.name}.`,
+    plan.leaveProjects.length > 0 && `Your place on ${names(plan.leaveProjects)}.`,
+  ].filter(Boolean);
+  const one = plan.leaveProjects.length === 1;
+
+  const box = errorBox();
+  const note = el("p", { class: "notice", hidden: true });
+  const passwordForm = el(
+    "form",
+    {},
+    field("Your password", "password", "password", { autocomplete: "current-password" }),
+    el("button", { type: "submit", class: "danger" }, "Email me a code"),
+  );
+  const codeForm = el("form", { hidden: true }, codeField(), el("button", { type: "submit", class: "danger" }, "Delete my account"));
+  const resend = el("button", { type: "button", class: "link", hidden: true }, "Send a new code");
+  const codeHint = el("p", { class: "muted", hidden: true });
+  let challengeId = null;
+
+  onSubmit(passwordForm, box, async (data) => {
+    const { challenge } = await api("/account/deletion/start", { method: "POST", body: { password: data.get("password") } });
+    challengeId = challenge.id;
+    passwordForm.hidden = true;
+    codeHint.textContent = `Enter the code we sent to ${challenge.email}. This can't be undone.`;
+    codeHint.hidden = codeForm.hidden = resend.hidden = false;
+    codeForm.querySelector("input").focus();
+  });
+  onSubmit(codeForm, box, async (data) => {
+    await api("/account/deletion", { method: "POST", body: { challengeId, code: String(data.get("code")).trim() } });
+    accessToken = null;
+    currentUser = null;
+    signOutButton.hidden = plansButton.hidden = true;
+    history.replaceState(null, "", location.pathname);
+    show(
+      el("h1", {}, "Your account has been deleted"),
+      el("p", {}, "You've been signed out everywhere, and we've sent a last email to confirm it."),
+      el("p", { class: "muted" }, "You can make a new account with the same email address at any time."),
+    );
+  });
+  resend.addEventListener("click", async () => {
+    setError(box, "");
+    try {
+      const { challenge } = await authPost("/auth/challenge/resend", { challengeId });
+      challengeId = challenge.id;
+      note.textContent = `New code sent to ${challenge.email}. Only the newest code works.`;
+      note.hidden = false;
+    } catch (err) {
+      setError(box, err.message);
+    }
+  });
+
+  show(
+    el("button", { class: "link", onclick: () => leaveDeleteView().catch(fail) }, "‹ Back to projects"),
+    el("h1", {}, "Delete your account"),
+    el("p", { class: "muted" }, `${currentUser.name} · ${currentUser.email}`),
+    el("section", { class: "card" }, el("h2", {}, "What is deleted"), el("ul", { class: "features" }, deleted.map((d) => el("li", {}, d)))),
+    plan.leaveProjects.length > 0 &&
+      el(
+        "section",
+        { class: "card" },
+        el("h2", {}, "What stays"),
+        el(
+          "p",
+          { class: "muted" },
+          `What you did on ${one ? "that project" : "those projects"} stays on ${one ? "its" : "their"} record, because others rely on it: entries with their photos and locations, sign-offs, approvals, questions and replies. They show as "Former team member" or "Former client" instead of your name.`,
+        ),
+      ),
+    plan.blockers.length > 0
+      ? el("section", { class: "card" }, el("h2", {}, "First, sort out"), plan.blockers.map((b) => el("p", { class: "warn" }, b)))
+      : el("section", { class: "card" }, el("h2", {}, "Confirm"), box, note, passwordForm, codeHint, codeForm, el("p", {}, resend)),
+  );
+}
+
 // ---- start -------------------------------------------------------------------------
 viewer.addEventListener("click", () => {
   viewer.hidden = true;
@@ -1021,8 +1113,9 @@ async function start() {
   }
   if (await refresh()) {
     signOutButton.hidden = false;
-    return showProjects();
+    return home();
   }
+  if (wantsDelete()) return showLogin(null, "Sign in to delete your account.");
   showLogin();
 }
 
@@ -1031,4 +1124,5 @@ start().catch(fail);
 // An invite link opened in a tab that already shows this page only changes the hash.
 window.addEventListener("hashchange", () => {
   if (location.hash.includes("code=") || location.hash.includes("invite=")) start().catch(fail);
+  if (wantsDelete()) (accessToken ? showDeleteAccount() : start()).catch(fail);
 });

@@ -17,6 +17,7 @@ import { emailRouter, jobsRouter, projectEmailRouter } from "./routes/email.ts";
 import { photosRouter } from "./routes/photos.ts";
 import { projectsRouter } from "./routes/projects.ts";
 import { planRouter } from "./routes/plan.ts";
+import { accountRouter } from "./routes/account.ts";
 import { firmsRouter } from "./routes/firms.ts";
 
 const PORTAL_DIR = fileURLToPath(new URL("../public/portal", import.meta.url));
@@ -78,6 +79,7 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
   app.use("/api/client-invites", invitesRouter);
   app.use("/api/firms", firmsRouter);
   app.use("/api/plan", planRouter);
+  app.use("/api/account", accountRouter);
   app.use("/api/projects", projectsRouter);
   app.use("/api/projects/:projectId", entriesRouter);
   app.use("/api/projects/:projectId", reportRouter);

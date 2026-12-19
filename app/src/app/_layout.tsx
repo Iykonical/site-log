@@ -58,6 +58,7 @@ function RootStack() {
         <Stack.Screen name="account" options={{ title: "Account" }} />
         <Stack.Screen name="firm" options={{ title: "Staff" }} />
         <Stack.Screen name="plan" options={{ title: "Plans" }} />
+        <Stack.Screen name="delete-account" options={{ title: "Delete account" }} />
         <Stack.Screen name="project/[id]/index" options={{ title: "" }} />
         <Stack.Screen name="project/[id]/entry" options={{ title: "New entry", presentation: "modal" }} />
         <Stack.Screen name="project/[id]/report" options={{ title: "Progress report" }} />

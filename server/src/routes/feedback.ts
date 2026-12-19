@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { FORMER_CLIENT } from "../lib/account-deletion.ts";
 import { prisma } from "../db.ts";
 import { requireMember, type Role } from "../lib/access.ts";
 import { HttpError } from "../lib/http-error.ts";
@@ -45,8 +46,14 @@ async function rolesOf(projectId: string): Promise<Map<string, Role>> {
 
 type QueryRow = Awaited<ReturnType<typeof loadQuery>>;
 function queryJson(q: NonNullable<QueryRow>, roles: Map<string, Role>) {
-  // Someone not on the team (a firm owner or admin) answers for the builder.
-  const as = (u: { id: string; name: string }) => ({ ...u, isClient: roles.get(u.id) === "CLIENT" });
+  // Someone not on the team (a firm owner or admin) answers for the builder. Only clients
+  // ask, so the asker is a client even after leaving the project or deleting their
+  // account; so is anyone off the project who deleted their account as a client.
+  const as = (u: { id: string; name: string }) => ({
+    ...u,
+    isClient:
+      roles.get(u.id) === "CLIENT" || u.id === q.author.id || (!roles.has(u.id) && u.name === FORMER_CLIENT),
+  });
   return {
     id: q.id,
     body: q.body,

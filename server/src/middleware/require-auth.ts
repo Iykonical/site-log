@@ -12,7 +12,8 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
   const userId = token ? verifyAccessToken(token) : null;
   if (!userId) throw new HttpError(401, "Not authenticated");
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: publicUserSelect });
+  // A deleted account's access token stops working at once, not when it expires.
+  const user = await prisma.user.findUnique({ where: { id: userId, deletedAt: null }, select: publicUserSelect });
   if (!user) throw new HttpError(401, "Not authenticated");
 
   req.user = user;
