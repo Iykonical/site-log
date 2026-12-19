@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ActivityIndicator } from "react-native";
+import { ActivityIndicator, Platform } from "react-native";
 import { useUser } from "../auth";
 import { Banner, Centered, colors } from "../ui";
 import type { Db } from "./db.ts";
-import { openLocalDb } from "./expo-db";
+import { OpenInAnotherTabError, openLocalDb } from "./expo-db";
 import { deleteAllPhotoFiles } from "./photo-files";
 import { claimForUser, onLocalChange } from "./store.ts";
 import { startSync, stopSync, syncStatus } from "./sync-service";
@@ -25,7 +25,13 @@ export function LocalDataProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       setDb(database);
       startSync(database);
-    })().catch((err: unknown) => setError(String(err)));
+    })().catch((err: unknown) =>
+      setError(
+        err instanceof OpenInAnotherTabError
+          ? err.message
+          : `Couldn't open the data ${Platform.OS === "web" ? "in this browser" : "on this phone"}: ${String(err)}`,
+      ),
+    );
     return () => {
       cancelled = true;
       stopSync();
@@ -35,7 +41,7 @@ export function LocalDataProvider({ children }: { children: ReactNode }) {
   if (error) {
     return (
       <Centered>
-        <Banner>{`Couldn't open the data on this phone: ${error}`}</Banner>
+        <Banner>{error}</Banner>
       </Centered>
     );
   }

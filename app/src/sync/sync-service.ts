@@ -1,11 +1,16 @@
 import NetInfo from "@react-native-community/netinfo";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import { api, ApiError } from "../lib/api";
+import { API_URL } from "../lib/config";
 import { uploadPhoto } from "../lib/upload";
 import type { Db } from "./db.ts";
 import { syncOnce, type Transport } from "./engine.ts";
 import { deletePhotoFiles, photoFileExists } from "./photo-files";
 import { needsAttentionCount, onLocalChange, pendingChangeCount } from "./store.ts";
+
+// In a browser NetInfo checks the connection by requesting "/" and wants a 200; the
+// API has nothing there, so point it at the health check instead.
+if (Platform.OS === "web") NetInfo.configure({ reachabilityUrl: `${API_URL}/api/health` });
 
 // Runs the sync engine in the background: at start, after saves (requestSync), when
 // the connection comes back, when the app returns to the foreground, every minute

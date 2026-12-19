@@ -9,3 +9,7 @@ email-previews/
 .env.*
 !.env.example
 !.env.test
+
+# The office web app build (app: npm run build:web) keeps the wasm and icon font it
+# needs under a node_modules folder; those files must be committed.
+!/public/app/assets/node_modules/

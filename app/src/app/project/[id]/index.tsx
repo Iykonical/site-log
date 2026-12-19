@@ -6,6 +6,7 @@ import { useUser } from "../../../auth";
 import { EvidenceWarnings } from "../../../evidence";
 import { InviteClient } from "../../../invite-client";
 import { api } from "../../../lib/api";
+import { IS_WEB } from "../../../lib/config";
 import { formatDay } from "../../../lib/dates";
 import { useRemote } from "../../../lib/use-remote";
 import { localDate } from "../../../lib/media";
@@ -66,8 +67,10 @@ export default function ProjectScreen() {
   }
 
   const isClient = project?.role === "CLIENT";
-  // Clients read only; the server refuses their changes too.
-  const canEdit = (e: EntryView) => !isClient && (project?.role === "MANAGER" || e.authorId === user.id);
+  // Entries are logged and edited only on site, with the phone (its camera and GPS are
+  // the evidence). The web app is for the office. Clients read only.
+  const canLog = !isClient && !IS_WEB;
+  const canEdit = (e: EntryView) => canLog && (project?.role === "MANAGER" || e.authorId === user.id);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -121,10 +124,10 @@ export default function ProjectScreen() {
           ) : entries ? (
             <EmptyState
               icon="camera"
-              title={isClient ? "No updates yet" : "Log the first day"}
+              title={canLog ? "Log the first day" : "No updates yet"}
               body={
-                isClient
-                  ? "Photos and notes from site will appear here as the team logs them."
+                !canLog
+                  ? "Photos and notes from site will appear here as the team logs them on their phones."
                   : "Take photos and write what happened today. It saves on this phone and uploads when there's signal."
               }
             />
@@ -154,7 +157,7 @@ export default function ProjectScreen() {
           />
         )}
       />
-      {!isClient && (
+      {canLog && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Log today's progress"

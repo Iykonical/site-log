@@ -1,4 +1,4 @@
-import { API_URL } from "./config";
+import { API_URL, IS_WEB } from "./config";
 import { tokenStore } from "./token-store";
 import type { Tokens } from "./types";
 
@@ -23,7 +23,8 @@ export async function fetchWithTimeout(url: string, init: RequestInit = {}, ms =
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    // The web's sign-in cookie must travel, also to a dev API on another port.
+    return await fetch(url, { ...init, signal: controller.signal, ...(IS_WEB && { credentials: "include" as const }) });
   } catch {
     throw new ApiError(0, "Can't reach the server");
   } finally {
@@ -50,7 +51,8 @@ export function setSignedOutHandler(handler: () => void) {
 export async function saveTokens(tokens: Tokens) {
   accessToken = tokens.accessToken;
   accessExpiresAt = Date.now() + tokens.accessTokenExpiresIn * 1000;
-  await tokenStore.setRefreshToken(tokens.refreshToken);
+  // On the web the server keeps it in a cookie instead, and never sends it.
+  if (tokens.refreshToken) await tokenStore.setRefreshToken(tokens.refreshToken);
 }
 
 export async function clearTokens() {
@@ -63,14 +65,14 @@ export async function clearTokens() {
 // second one fail. All callers share one in-flight refresh instead.
 export function refreshSession(): Promise<RefreshResult> {
   refreshInFlight ??= (async (): Promise<RefreshResult> => {
-    const refreshToken = await tokenStore.getRefreshToken();
-    if (!refreshToken) return "invalid";
+    const refreshToken = IS_WEB ? null : await tokenStore.getRefreshToken();
+    if (!IS_WEB && !refreshToken) return "invalid";
     let res: Response;
     try {
-      res = await fetchWithTimeout(`${API_URL}/api/auth/refresh`, {
+      res = await fetchWithTimeout(`${API_URL}/api/auth/${IS_WEB ? "web/refresh" : "refresh"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
+        body: IS_WEB ? "{}" : JSON.stringify({ refreshToken }),
       });
     } catch {
       return "offline";

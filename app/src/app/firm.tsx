@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { useUser } from "../auth";
+import { IS_WEB } from "../lib/config";
 import { api, errorMessage } from "../lib/api";
 import { FIRM_ROLES } from "../lib/firm";
 import type { FirmRole } from "../lib/types";
@@ -96,6 +97,8 @@ function InviteStaff({ firmId, isOwner, onCreated }: { firmId: string; isOwner: 
     }
   }
 
+  // The office web app has no share sheet on most desktops: it copies the message instead.
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const message = (i: NewInvite) =>
     `Join our firm on Site Log as ${FIRM_ROLES[i.role].toLowerCase()}. Install Site Log, create an account, then go to Account › Join with a code and enter: ${i.code}\n\nThe code works once and expires on ${shortDate(i.expiresAt)}.`;
 
@@ -109,8 +112,35 @@ function InviteStaff({ firmId, isOwner, onCreated }: { firmId: string; isOwner: 
         <Text style={styles.inviteMuted}>
           {`Works once, until ${shortDate(invite.expiresAt)}. Send it only to the person joining: anyone with it can join your firm. It won't be shown again.`}
         </Text>
-        <Button title="Share the code" icon="share-2" onPress={() => Share.share({ message: message(invite) }).catch(() => {})} />
-        <Pressable accessibilityRole="button" onPress={() => setInvite(null)} style={styles.done} hitSlop={6}>
+        {IS_WEB ? (
+          <Button
+            title={
+              copied === "yes"
+                ? "Copied: paste it into an email or message"
+                : copied === "failed"
+                  ? "This browser blocked copying: select the code above"
+                  : "Copy the invite message"
+            }
+            icon={copied === "yes" ? "check" : "copy"}
+            onPress={() =>
+              navigator.clipboard.writeText(message(invite)).then(
+                () => setCopied("yes"),
+                () => setCopied("failed"),
+              )
+            }
+          />
+        ) : (
+          <Button title="Share the code" icon="share-2" onPress={() => Share.share({ message: message(invite) }).catch(() => {})} />
+        )}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setInvite(null);
+            setCopied("no");
+          }}
+          style={styles.done}
+          hitSlop={6}
+        >
           <Text style={styles.doneText}>Done</Text>
         </Pressable>
       </Card>

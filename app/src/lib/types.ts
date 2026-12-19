@@ -1,6 +1,7 @@
 // Shapes the auth endpoints return. Project and entry shapes live in src/sync/types.ts.
 export type User = { id: string; email: string; name: string };
-export type Tokens = { accessToken: string; refreshToken: string; accessTokenExpiresIn: number };
+// refreshToken: absent on the web, where the server keeps it in an httpOnly cookie.
+export type Tokens = { accessToken: string; refreshToken?: string; accessTokenExpiresIn: number };
 
 // A code was emailed and must be entered before signing in (or to reset a password).
 export type Challenge = {

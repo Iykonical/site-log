@@ -38,8 +38,8 @@ const twoFactorSchema = z.object({ enabled: z.boolean(), password: z.string().mi
 type Extra = { firm?: unknown; setupError?: string };
 const appBody = (r: SignInResult & Extra) =>
   "challenge" in r ? r : { user: r.user, ...r.tokens, firm: r.firm, setupError: r.setupError };
-const webBody = (res: Response, r: SignInResult) =>
-  "challenge" in r ? r : { user: r.user, ...webTokens(res, r.tokens) };
+const webBody = (res: Response, r: SignInResult & Extra) =>
+  "challenge" in r ? r : { user: r.user, ...webTokens(res, r.tokens), firm: r.firm, setupError: r.setupError };
 
 async function checkLogin(body: unknown) {
   const { email, password } = parse(loginSchema, body);
@@ -145,7 +145,7 @@ authRouter.post("/two-factor", requireAuth, async (req, res) => {
   res.json({ security: { twoFactorEnabled: enabled || required !== null, twoFactorRequiredBy: required } });
 });
 
-// ---- Web (the client web page) -----------------------------------------------------
+// ---- Web (the client web page and the office web app) --------------------------------
 // Same sessions as the phone, but the refresh token travels in an httpOnly cookie.
 
 authRouter.post("/web/login", async (req, res) => {

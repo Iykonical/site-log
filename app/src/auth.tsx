@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, clearTokens, refreshSession, saveTokens, setSignedOutHandler } from "./lib/api";
+import { IS_WEB } from "./lib/config";
 import { tokenStore } from "./lib/token-store";
 import { unregisterForPush } from "./push";
 import type { Challenge, Firm, Tokens, User } from "./lib/types";
@@ -84,16 +85,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       login: async (email, password) =>
-        signIn(await api<SignIn>("/auth/login", { method: "POST", body: { email, password }, auth: false })),
+        signIn(await api<SignIn>(IS_WEB ? "/auth/web/login" : "/auth/login", { method: "POST", body: { email, password }, auth: false })),
       signup: async (name, email, password, setup = {}) =>
         signIn(await api<SignIn>("/auth/signup", { method: "POST", body: { name, email, password, ...setup }, auth: false })),
       acceptClientInvite: async (code, password, name, projectName) => {
-        const res = await api<SignIn>("/client-invites/accept", { method: "POST", body: { code, password, name }, auth: false });
+        const res = await api<SignIn>(IS_WEB ? "/client-invites/web/accept" : "/client-invites/accept", { method: "POST", body: { code, password, name }, auth: false });
         if (!("challenge" in res)) setWelcome({ clientProject: projectName });
         return signIn(res);
       },
       verifyCode: async (challengeId, code) => {
-        await signIn(await api<SignIn>("/auth/challenge/verify", { method: "POST", body: { challengeId, code }, auth: false }));
+        await signIn(await api<SignIn>(IS_WEB ? "/auth/web/challenge/verify" : "/auth/challenge/verify", { method: "POST", body: { challengeId, code }, auth: false }));
       },
       resendCode: async (challengeId) =>
         (await api<{ challenge: Challenge }>("/auth/challenge/resend", { method: "POST", body: { challengeId }, auth: false }))
@@ -108,7 +109,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await unregisterForPush();
         const refreshToken = await tokenStore.getRefreshToken();
         // Revoke on the server if we can; log out locally either way.
-        if (refreshToken) {
+        if (IS_WEB) {
+          await api("/auth/web/logout", { method: "POST", auth: false }).catch(() => {});
+        } else if (refreshToken) {
           await api("/auth/logout", { method: "POST", body: { refreshToken }, auth: false }).catch(() => {});
         }
         await signOutLocally();

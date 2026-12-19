@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { api, isOffline } from "./lib/api";
+import { IS_WEB } from "./lib/config";
 import { getLocation } from "./lib/media";
 import { requestSync } from "./sync/sync-service";
 import { siteOf, type ProjectRow } from "./sync/types";
@@ -47,6 +48,24 @@ export function SitePanel({ project }: { project: ProjectRow }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  // The location is taken where you stand, so it's set on site with the phone: from an
+  // office laptop it would pin the site to the office and flag every real entry.
+  if (IS_WEB) {
+    return (
+      <Card style={styles.rowCard}>
+        <Row
+          icon="map-pin"
+          title={site ? "Site location set" : "Site location not set yet"}
+          detail={
+            site
+              ? `Entries more than ${site.radiusM} m away are flagged. A manager can move it on site, with the phone app.`
+              : "A manager sets it on site, with the phone app, so entries can be checked for distance."
+          }
+        />
+      </Card>
+    );
   }
 
   if (site && !editing) {

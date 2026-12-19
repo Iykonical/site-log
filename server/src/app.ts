@@ -24,6 +24,9 @@ import { snagsRouter } from "./routes/snags.ts";
 import { pushRouter } from "./routes/push.ts";
 
 const PORTAL_DIR = fileURLToPath(new URL("../public/portal", import.meta.url));
+// The office web app: the phone app's web build (npm run build:web in app/), for owners,
+// admins and managers at a desk. Logging is phone-only, so it never needs a camera.
+const WEB_APP_DIR = fileURLToPath(new URL("../public/app", import.meta.url));
 
 type AppOptions = {
   // Limit auth attempts per IP. Off in most tests, which sign up many users from one IP.
@@ -40,7 +43,8 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
 
   app.use(helmet());
   // Off unless CORS_ORIGINS is set: the client is a native app, which isn't subject to CORS.
-  if (env.CORS_ORIGINS.length > 0) app.use(cors({ origin: env.CORS_ORIGINS }));
+  // credentials: a web app running on its own dev server keeps its sign-in in a cookie.
+  if (env.CORS_ORIGINS.length > 0) app.use(cors({ origin: env.CORS_ORIGINS, credentials: true }));
   app.use(express.json({ limit: "100kb" }));
 
   if (limitAuth) {
@@ -105,6 +109,31 @@ export function createApp({ rateLimit: limitAuth = env.NODE_ENV !== "test" }: Ap
     }),
     express.static(PORTAL_DIR, { index: "index.html", maxAge: "5m" }),
   );
+
+  // The office web app. Its local database (SQLite compiled to WebAssembly, in a worker)
+  // needs cross-origin isolation for SharedArrayBuffer, and wasm compiled in the page.
+  const webApp = [
+    helmet.contentSecurityPolicy({
+      directives: {
+        "script-src": ["'self'", "'wasm-unsafe-eval'"],
+        "worker-src": ["'self'", "blob:"],
+        "img-src": ["'self'", "blob:", "data:"],
+        "frame-ancestors": ["'none'"],
+      },
+    }),
+    (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+      res.set("Cross-Origin-Embedder-Policy", "credentialless");
+      res.set("Cross-Origin-Opener-Policy", "same-origin");
+      next();
+    },
+  ];
+  // Bundles have content hashes in their names, so they can be kept; index.html can't.
+  app.use("/app", ...webApp, express.static(WEB_APP_DIR, { index: false, redirect: false, maxAge: "7d", immutable: true }));
+  // Every other /app address is a screen of the app: it routes in the browser.
+  app.get(["/app", "/app/{*rest}"], ...webApp, (_req, res, next) => {
+    res.set("Cache-Control", "no-cache");
+    res.sendFile("index.html", { root: WEB_APP_DIR }, (err) => (err ? next(new HttpError(404, "Not found")) : undefined));
+  });
 
   app.use(privacyRouter);
 

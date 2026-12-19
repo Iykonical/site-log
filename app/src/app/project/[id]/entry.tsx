@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useUser } from "../../../auth";
 import { EvidenceTimes, EvidenceWarnings } from "../../../evidence";
+import { IS_WEB } from "../../../lib/config";
 import { formatDay } from "../../../lib/dates";
 import {
   getLocation,
@@ -54,6 +55,14 @@ export default function EntryScreen() {
     [entryId],
   );
 
+  // Logging is on site only: an office laptop has no site location or camera evidence.
+  if (IS_WEB) {
+    return (
+      <Centered>
+        <Text style={styles.muted}>Entries are logged on site, with the Site Log phone app.</Text>
+      </Centered>
+    );
+  }
   if (entryId && existing === undefined) return null; // loading (a fast local read)
   if (entryId && existing === null) {
     return (

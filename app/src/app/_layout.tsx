@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from "../auth";
 import { Intro } from "../intro";
 import { OnboardingProvider, useOnboarding } from "../lib/onboarding";
 import { LocalDataProvider } from "../sync/local";
+import { IS_WEB } from "../lib/config";
 import { registerForPush, usePushNavigation } from "../push";
 import { colors } from "../ui";
 
@@ -59,8 +60,9 @@ function RootStack() {
       }}
     >
       {/* Signed out: the feature carousel the first time on this phone, then the welcome
-          screen's "how will you use Site Log?" */}
-      <Stack.Protected guard={signedIn} redirectTo={{ name: onboarded ? "welcome" : "onboarding" }}>
+          screen's "how will you use Site Log?". The office web app skips the carousel,
+          which is about logging on site. */}
+      <Stack.Protected guard={signedIn} redirectTo={{ name: onboarded || IS_WEB ? "welcome" : "onboarding" }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="account" options={{ title: "Account" }} />
         <Stack.Screen name="firm" options={{ title: "Staff" }} />

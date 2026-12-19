@@ -67,6 +67,7 @@
       "expo-sharing"
     ],
     "experiments": {
+      "baseUrl": "/app",
       "typedRoutes": true,
       "reactCompiler": true
     },
