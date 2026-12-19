@@ -35,6 +35,19 @@ export function checkSite(entry: Located, site: Site | null): SiteCheck {
   return d - allowance > site.radiusM ? { kind: "off-site", distanceM: d } : { kind: "on-site", distanceM: d };
 }
 
+// Of two GPS readings taken while an entry is made, the one to keep: the more precise,
+// since a phone's first answer is often a rough one from cell towers and Wi-Fi. If either
+// reading is reported as faked the kept one is too, so waiting for a better reading
+// can't wash out the fake-GPS warning.
+type Reading = { accuracyM: number | null; mocked: boolean };
+
+export function betterFix<T extends Reading>(best: T | null, next: T): T {
+  if (!best) return next;
+  const precise = (next.accuracyM ?? Infinity) < (best.accuracyM ?? Infinity) ? next : best;
+  const mocked = best.mocked || next.mocked;
+  return precise.mocked === mocked ? precise : { ...precise, mocked };
+}
+
 // "320 m" / "4.2 km", for warnings.
 export function formatDistance(m: number): string {
   return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;

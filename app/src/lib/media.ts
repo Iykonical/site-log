@@ -1,6 +1,7 @@
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
 import * as Location from "expo-location";
+import { betterFix } from "../sync/site-check";
 
 export type PickedPhoto = { uri: string; width: number; height: number };
 
@@ -35,21 +36,70 @@ export async function takePhoto(): Promise<PickedPhoto | "denied" | null> {
 export type Fix = { latitude: number; longitude: number; accuracyM: number | null; mocked: boolean };
 export type FixResult = { status: "ok"; fix: Fix } | { status: "denied" } | { status: "unavailable" };
 
-// The phone's position for an entry. Indoors or with GPS off this can be slow or fail,
-// so it gives up after 15 seconds; an entry without location is still valid.
-export async function getLocation(): Promise<FixResult> {
-  const permission = await Location.requestForegroundPermissionsAsync();
-  if (!permission.granted) return { status: "denied" };
-  try {
-    const position = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 15_000)),
-    ]);
-    const { latitude, longitude, accuracy } = position.coords;
-    return { status: "ok", fix: { latitude, longitude, accuracyM: accuracy, mocked: position.mocked === true } };
-  } catch {
-    return { status: "unavailable" };
-  }
+// Watching stops once a reading is this precise: about the best a phone's GPS manages
+// outdoors.
+export const GOOD_FIX_M = 10;
+// Without a first reading by then, say so (indoors or GPS off); keep watching anyway.
+const NO_FIX_MS = 15_000;
+
+// The phone's position, from its GPS rather than cell towers (Accuracy.High: "within ten
+// meters"; Balanced is "within one hundred meters"). The first reading is often rough and
+// the next few improve, so this keeps the most precise one and reports each improvement,
+// with watching = false once it has stopped: at GOOD_FIX_M, after limitMs, or on stop().
+// An entry without location is still valid.
+export function watchLocation(
+  onChange: (result: FixResult, watching: boolean) => void,
+  limitMs = 60_000,
+): () => void {
+  let stopped = false;
+  let subscription: Location.LocationSubscription | null = null;
+  let best: Fix | null = null;
+
+  const finish = (result: FixResult | null) => {
+    if (stopped) return;
+    stopped = true;
+    subscription?.remove();
+    clearTimeout(noFix);
+    clearTimeout(limit);
+    if (result) onChange(result, false);
+  };
+  const noFix = setTimeout(() => {
+    if (!best && !stopped) onChange({ status: "unavailable" }, true);
+  }, NO_FIX_MS);
+  const limit = setTimeout(() => finish(best ? { status: "ok", fix: best } : { status: "unavailable" }), limitMs);
+
+  void (async () => {
+    try {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (stopped) return;
+      if (!permission.granted) return finish({ status: "denied" });
+      const sub = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 0 },
+        (position) => {
+          if (stopped) return;
+          const { latitude, longitude, accuracy } = position.coords;
+          best = betterFix(best, { latitude, longitude, accuracyM: accuracy, mocked: position.mocked === true });
+          if (best.accuracyM !== null && best.accuracyM <= GOOD_FIX_M) finish({ status: "ok", fix: best });
+          else onChange({ status: "ok", fix: best }, true);
+        },
+      );
+      if (stopped) sub.remove();
+      else subscription = sub;
+    } catch {
+      finish(best ? { status: "ok", fix: best } : { status: "unavailable" });
+    }
+  })();
+
+  return () => finish(null);
+}
+
+// The best reading within limitMs, for one-off uses such as setting the site.
+export function getPreciseLocation(limitMs = 20_000): Promise<FixResult> {
+  return new Promise((resolve) => {
+    watchLocation((result, watching) => {
+      if (!watching) resolve(result);
+    }, limitMs);
+  });
 }
 
 // "YYYY-MM-DD" for a day in the phone's own time zone (not UTC, which can be a

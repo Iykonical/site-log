@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { api, isOffline } from "./lib/api";
 import { IS_WEB } from "./lib/config";
-import { getLocation } from "./lib/media";
+import { getPreciseLocation } from "./lib/media";
 import { requestSync } from "./sync/sync-service";
 import { siteOf, type ProjectRow } from "./sync/types";
 import { Banner, Button, Card, colors, Row, shadow } from "./ui";
@@ -27,7 +27,7 @@ export function SitePanel({ project }: { project: ProjectRow }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await getLocation();
+      const result = await getPreciseLocation();
       if (result.status === "denied") throw new Error("Allow location access in Settings to set the site.");
       if (result.status === "unavailable") throw new Error("No GPS fix. Try again outdoors.");
       const { fix } = result;
@@ -101,7 +101,7 @@ export function SitePanel({ project }: { project: ProjectRow }) {
           </Pressable>
         ))}
       </View>
-      <Button title={busy ? "Getting location…" : "Use my current location"} onPress={setHere} disabled={busy} />
+      <Button title={busy ? "Getting a precise location (up to 20 s)…" : "Use my current location"} onPress={setHere} disabled={busy} />
       {site && <Button title="Cancel" variant="secondary" onPress={() => setEditing(false)} disabled={busy} />}
     </View>
   );

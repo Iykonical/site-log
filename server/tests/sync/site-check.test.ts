@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSite, distanceM, formatDistance } from "../../../app/src/sync/site-check.ts";
+import { betterFix, checkSite, distanceM, formatDistance } from "../../../app/src/sync/site-check.ts";
 
 // The app's on-site check (app/src/sync/site-check.ts), tested here with the rest of
 // the shared sync code.
@@ -48,5 +48,29 @@ describe("site check", () => {
   it("formats distances for warnings", () => {
     expect(formatDistance(320.4)).toBe("320 m");
     expect(formatDistance(4230)).toBe("4.2 km");
+  });
+});
+
+describe("betterFix: which GPS reading an entry keeps", () => {
+  type Reading = { latitude: number; longitude: number; accuracyM: number | null; mocked: boolean };
+  const rough: Reading = { latitude: 6.5, longitude: 3.4, accuracyM: 80, mocked: false };
+  const precise: Reading = { latitude: 6.5001, longitude: 3.4001, accuracyM: 6, mocked: false };
+
+  it("keeps the first reading, then whichever is more precise", () => {
+    expect(betterFix(null, rough)).toBe(rough);
+    expect(betterFix(rough, precise)).toBe(precise);
+    expect(betterFix(precise, rough)).toBe(precise);
+  });
+
+  it("prefers any stated accuracy over a reading with none", () => {
+    const unknown: Reading = { ...rough, accuracyM: null };
+    expect(betterFix(unknown, rough)).toBe(rough);
+    expect(betterFix(rough, unknown)).toBe(rough);
+  });
+
+  it("never drops a fake-GPS flag by waiting for a better reading", () => {
+    const fakeRough = { ...rough, mocked: true };
+    expect(betterFix(fakeRough, precise)).toEqual({ ...precise, mocked: true });
+    expect(betterFix(precise, fakeRough)).toEqual({ ...precise, mocked: true });
   });
 });

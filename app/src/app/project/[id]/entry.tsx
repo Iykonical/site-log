@@ -15,7 +15,8 @@ import { EvidenceTimes, EvidenceWarnings } from "../../../evidence";
 import { IS_WEB } from "../../../lib/config";
 import { formatDay } from "../../../lib/dates";
 import {
-  getLocation,
+  GOOD_FIX_M,
+  watchLocation,
   localDate,
   takePhoto,
   type FixResult,
@@ -116,11 +117,18 @@ function EntryForm({
   const [location, setLocation] = useState<FixResult | "locating" | "kept">(
     existing ? "kept" : "locating",
   );
+  const [watching, setWatching] = useState(!existing);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Keeps the most precise GPS reading while the entry is filled in; saving uses the
+  // best one so far.
   useEffect(() => {
-    if (!existing) getLocation().then(setLocation);
+    if (existing) return;
+    return watchLocation((result, stillWatching) => {
+      setLocation(result);
+      setWatching(stillWatching);
+    });
   }, [existing]);
 
   async function addPhoto() {
@@ -391,7 +399,7 @@ function EntryForm({
             </Text>
           </View>
 
-          <Text style={styles.muted}>{locationText(location)}</Text>
+          <Text style={styles.muted}>{locationText(location, watching)}</Text>
           {existing && (
             <View style={{ gap: 8 }}>
               <EvidenceWarnings entry={existing} site={site} />
@@ -483,7 +491,7 @@ function DayButton(props: {
   );
 }
 
-function locationText(location: FixResult | "locating" | "kept"): string {
+function locationText(location: FixResult | "locating" | "kept", watching: boolean): string {
   if (location === "kept")
     return "Location: kept from when the entry was made.";
   if (location === "locating") return "Getting location…";
@@ -491,7 +499,10 @@ function locationText(location: FixResult | "locating" | "kept"): string {
     const acc = location.fix.accuracyM;
     if (location.fix.mocked)
       return "Location recorded, but the phone reports it as faked. Readers will see a warning.";
-    return `Location recorded${acc !== null ? ` (±${Math.round(acc)} m)` : ""}`;
+    const recorded = `Location recorded${acc !== null ? ` (±${Math.round(acc)} m)` : ""}`;
+    return watching && (acc === null || acc > GOOD_FIX_M)
+      ? `${recorded}, getting a more precise fix… Outdoors and away from walls is quickest.`
+      : recorded;
   }
   if (location.status === "denied")
     return "No location: permission denied. The entry saves without it.";
